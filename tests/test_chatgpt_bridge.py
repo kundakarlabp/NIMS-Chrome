@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "helper"))
 
 import chatgpt_bridge as bridge  # noqa: E402
 from main import app  # noqa: E402
+from chatgpt_mcp import safe_bundle  # noqa: E402
 
 CR = "123456789012345"
 TOKEN = "synthetic-local-mcp-token-0123456789abcdef"
@@ -333,3 +334,20 @@ def test_unlabelled_pdf_text_is_withheld_and_mismatched_cr_fails(monkeypatch) ->
     ).json()
     assert failed["status"] == "failed"
     assert failed["result"] is None
+
+
+def test_chatgpt_bundle_redacts_authenticated_nims_report_tokens() -> None:
+    original = verified_bundle()
+    cleaned = safe_bundle(original)
+    assert cleaned["reports"][0]["original_document_available"] is True
+    assert "url" not in cleaned["reports"][0]
+    assert "synthetic-token.pdf" not in str(cleaned)
+    assert original["reports"][0]["url"].endswith("synthetic-token.pdf")
+
+
+def test_chatgpt_bundle_preserves_result_values_and_provenance() -> None:
+    cleaned = safe_bundle(verified_bundle())
+    result = cleaned["results"][0]
+    assert result["value"] == "2.4"
+    assert result["unit"] == "mg/dL"
+    assert result["provenance"]["retrieval"] == "nims_bulk_api"
