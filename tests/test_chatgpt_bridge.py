@@ -55,7 +55,7 @@ def verified_bundle(cr: str = CR) -> dict:
                 "id": "report-1",
                 "title": "Serum creatinine",
                 "date": "2026-12-04",
-                "url": "https://www.nimsts.edu.in/report?fileName=synthetic-token.pdf",
+                "url": "https://www.nimsts.edu.in/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt?hmode=PRINTREPORT&fileName=synthetic-token.pdf",
             }
         ],
         "coverage": {"resultCount": 1, "reportCount": 1},
