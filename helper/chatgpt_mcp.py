@@ -123,13 +123,13 @@ def present_job_status(data: dict[str, Any], job_id: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False})
 async def get_nims_connection_status() -> dict[str, Any]:
     """Check whether the local helper, dashboard connector and NIMS session are ready."""
     return await api("GET", "/chatgpt/status")
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
 async def fetch_nims_results(cr_number: str) -> dict[str, Any]:
     """Fetch a patient's current NIMS results through the existing authenticated Chrome connector.
 
@@ -161,7 +161,7 @@ async def fetch_nims_results(cr_number: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
 async def fetch_nims_original_report(source_job_id: str, report_id: str) -> dict[str, Any]:
     """Fetch and CR-verify one original NIMS PDF from a completed results request.
 
@@ -200,7 +200,7 @@ async def fetch_nims_original_report(source_job_id: str, report_id: str) -> dict
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False})
 async def get_nims_request_status(job_id: str) -> dict[str, Any]:
     """Check or collect a previously started NIMS retrieval, including after manual login."""
     value = str(job_id or "").strip()
