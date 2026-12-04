@@ -89,10 +89,10 @@ In terminal 2, from the helper directory with the MCP virtual environment active
 
 ```bash
 export CONTROL_PLANE_API_KEY='ENTER_LOCALLY'
-tunnel-client init \\
-  --sample sample_mcp_stdio_local \\
-  --profile nims-results \\
-  --tunnel-id 'ENTER_TUNNEL_ID' \\
+tunnel-client init \
+  --sample sample_mcp_stdio_local \
+  --profile nims-results \
+  --tunnel-id 'ENTER_TUNNEL_ID' \
   --mcp-command "/absolute/path/to/NIMS-Chrome/helper/.venv-mcp/bin/python /absolute/path/to/NIMS-Chrome/helper/chatgpt_mcp.py"
 
 tunnel-client doctor --profile nims-results --explain
