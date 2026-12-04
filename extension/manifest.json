@@ -25,8 +25,6 @@
     "https://www.nimsts.edu.in/HISUtilities/*",
     "https://www.nimsts.edu.in/HBIMS/*",
     "http://127.0.0.1:8765/*",
-    "https://*.railway.app/*",
-    "https://*.up.railway.app/*",
     "https://nims-results-cockpit-ne5nig.v2.appdeploy.ai/*"
   ],
   "content_scripts": [
