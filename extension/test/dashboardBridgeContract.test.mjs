@@ -155,6 +155,7 @@ test('ChatGPT tools use the existing dashboard and local helper only', () => {
     'NIMS_CHATGPT_NEXT',
     'NIMS_CHATGPT_SESSION',
     'NIMS_CHATGPT_AWAITING_AUTH',
+    'NIMS_CHATGPT_HEARTBEAT',
     'NIMS_CHATGPT_COMPLETE',
     'NIMS_CHATGPT_REPORT_COMPLETE',
     'NIMS_FETCH_REPORT',
