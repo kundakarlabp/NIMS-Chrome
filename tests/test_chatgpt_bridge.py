@@ -371,3 +371,14 @@ def test_chatgpt_bundle_recursively_redacts_nested_url_and_token_fields() -> Non
     assert "reportToken" not in item
     assert "hidden.pdf" not in str(cleaned)
     assert "private-token" not in str(cleaned)
+
+
+def test_pending_auth_heartbeat_prevents_stale_job_reclaim(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    body = {"job_id": job["job_id"], "request_id": job["request_id"], "cr_no": CR}
+    assert client.post("/chatgpt/awaiting-auth", headers=EXT_HEADERS, json=body).status_code == 200
+    assert client.post("/chatgpt/heartbeat", headers=EXT_HEADERS, json=body).status_code == 200
+    assert client.get("/chatgpt/result/" + job["job_id"], headers=MCP_HEADERS).json()["status"] == "awaiting_auth"
