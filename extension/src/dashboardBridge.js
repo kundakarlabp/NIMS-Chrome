@@ -164,6 +164,9 @@
   async function pollChatGptQueue() {
     if (chatgptPollInFlight) return;
     if (chatgptPendingJob) {
+      send("NIMS_CHATGPT_HEARTBEAT", {
+        body: chatgptJobContext(chatgptPendingJob)
+      }, false).catch(() => {});
       scheduleChatGptPoll(5000);
       return;
     }
