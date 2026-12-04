@@ -92,7 +92,13 @@
       }
     }, true);
     if (!fetched || fetched.ok === false || !fetched.base64) {
-      await failChatGptJob(job, fetched && fetched.error || "The original NIMS report could not be fetched.");
+      const error = String(fetched && fetched.error || "");
+      if (/session.*expired|authentication required|sign in again|please login again|session timeout/i.test(error)) {
+        await send("NIMS_DASHBOARD_LOGIN", {}, true);
+        await markChatGptAwaitingAuth(job);
+        return;
+      }
+      await failChatGptJob(job, error || "The original NIMS report could not be fetched.");
       return;
     }
     const completed = await send("NIMS_CHATGPT_REPORT_COMPLETE", {
