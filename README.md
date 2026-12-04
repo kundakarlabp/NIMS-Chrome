@@ -52,7 +52,7 @@ The REST endpoint is an optimization layered on top of the existing working brid
 5. Return to the dashboard; it detects the authenticated session.
 6. Enter the 15-digit CR and click **Get results**.
 7. REST is attempted first. If it cannot supply usable reports, the dashboard automatically uses the authenticated browser bridge.
-8. The dashboard's connection help can read masked parser-helper status and save the Railway helper URL/API key directly into extension-local storage; the full key is never read back into the page.
+8. The dashboard's connection help can read masked parser-helper status and save the optional remote helper URL/API key directly into extension-local storage; the full key is never read back into the page.
 
 ## Development validation
 
