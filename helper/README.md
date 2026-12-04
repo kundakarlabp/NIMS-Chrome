@@ -45,3 +45,7 @@ Raw PDFs are parsed in memory only. The cache stores parsed JSON in `cache.db`; 
 
 OCR is disabled by default because it is slower and may require extra local dependencies. AI interpretation is not required for the MVP. If an API key is configured in the environment later, only de-identified structured JSON should be sent outside the machine.
 
+
+## Direct ChatGPT retrieval
+
+The existing local helper also supports a read-only, loopback-only ChatGPT MCP bridge. It uses the already authenticated Chrome connector and does not require another website, public hosting, or a cloud patient-data relay. Setup, Secure MCP Tunnel configuration, supported ChatGPT plans, and source-PDF identity rules are documented in [CHATGPT_LOCAL_MCP.md](CHATGPT_LOCAL_MCP.md).
