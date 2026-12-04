@@ -113,6 +113,11 @@ class CreateReportRequest(BaseModel):
     report_id: str = Field(min_length=1, max_length=200)
 
 
+class CreateReportLinkRequest(BaseModel):
+    cr_no: str = Field(pattern=CR_PATTERN)
+    report_url: str = Field(min_length=1, max_length=2048)
+
+
 class ReportCompleteRequest(JobEvent):
     report_id: str = Field(min_length=1, max_length=200)
     final_url: str = Field(min_length=1, max_length=2048)
@@ -318,6 +323,41 @@ def create_report_request(body: CreateReportRequest, request: Request) -> dict[s
                 "title": str(report.get("title", ""))[:300],
                 "date": str(report.get("date", ""))[:80],
                 "url": str(report["url"]),
+            },
+        }
+        _jobs[job_id] = job
+        _queue.append(job_id)
+    return {"ok": True, "job_id": job_id, "request_id": request_id, "status": "queued"}
+
+
+@router.post("/report-link-request")
+def create_report_link_request(body: CreateReportLinkRequest, request: Request) -> dict[str, Any]:
+    require_local_mcp(request)
+    if not _verified_report_url(body.report_url):
+        raise HTTPException(403, "Only an exact NIMS PRINTREPORT URL is accepted")
+    with _lock:
+        _prune_locked()
+        active = _active_locked()
+        if active:
+            raise HTTPException(409, "Another NIMS retrieval is already in progress")
+        job_id = uuid.uuid4().hex
+        request_id = "chatgpt-" + uuid.uuid4().hex
+        report_id = "link-" + uuid.uuid4().hex[:16]
+        job = {
+            "job_id": job_id,
+            "request_id": request_id,
+            "cr_no": body.cr_no,
+            "kind": "report",
+            "status": "queued",
+            "created_monotonic": time.monotonic(),
+            "updated_monotonic": time.monotonic(),
+            "result": None,
+            "error": "",
+            "report": {
+                "id": report_id,
+                "title": "User-supplied NIMS report link",
+                "date": "",
+                "url": body.report_url,
             },
         }
         _jobs[job_id] = job
