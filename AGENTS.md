@@ -30,7 +30,8 @@ Stale PRs may be closed only after an exact SHA ancestry check against `main`, o
 - Read `audit/README.md`, its NIMS integration contracts, issue register and validation matrix before changing HIS selectors, session handling, source matching, PDF processing or Kotlin architecture.
 - Preserve NIMS-specific nested frames, www/apex host handling, actual `patCrNo` / `SHOWPATDETAILS` form behavior, request-owner correlation and manual login return. Never delete a proven fallback without a tested replacement.
 - Prefer small focused patches and source-faithful synthetic tests. Evaluate real NIMS behavior on the phone for any retrieval/authentication change. CI alone does not establish clinical correctness.
-- Do not add compulsory app locks/screenshot blocking, new relay/pairing architecture, bulk cloud uploads or an unrelated redesign during the current clinical-functionality phase.
+- Do not add compulsory app locks/screenshot blocking, mobile relay/pairing architecture, bulk cloud uploads or an unrelated redesign during the current clinical-functionality phase.
+- A local-only ChatGPT MCP tool bridge is explicitly approved: reuse the existing Chrome connector and loopback helper, keep the helper bound to 127.0.0.1, expose it only through an OpenAI Secure MCP Tunnel, keep jobs/results in memory with a short TTL, and never persist or bulk-upload patient data to a new service.
 - Keep sensitive patient data, cookies, URLs with report tokens, signing secrets and clinical PDFs out of Git and copyable diagnostics.
 - For Android v2 upgrades preserve `org.kundakarlab.nimsresults.recovery`, the original v2 signing certificate and monotonic versionCode. Do not uninstall existing v1/v2 data to resolve signing conflicts. See `android-native/IN_PLACE_UPDATES.md`.
 

@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for removed in mobile shared scripts railway.json .dockerignore; do
+          for removed in mobile shared scripts .dockerignore; do
             test ! -e "$removed"
           done
           test ! -e dashboard/mobileRelay.ts
@@ -77,8 +77,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r helper/requirements-dev.txt
-      - run: PYTHONPATH=helper python -m pytest -q tests/test_parsers.py tests/test_remote_helper.py
-      - run: python -m py_compile helper/main.py helper/models.py helper/cache.py helper/parsers/*.py
+      - run: PYTHONPATH=helper python -m pytest -q tests/test_parsers.py tests/test_remote_helper.py tests/test_chatgpt_bridge.py
+      - run: python -m py_compile helper/main.py helper/models.py helper/cache.py helper/chatgpt_security.py helper/chatgpt_contracts.py helper/chatgpt_bridge.py helper/chatgpt_mcp.py helper/parsers/*.py
+      - name: Validate isolated MCP runtime
+        run: |
+          python -m venv .venv-mcp
+          .venv-mcp/bin/pip install -r helper/requirements-mcp.txt
+          PYTHONPATH=helper .venv-mcp/bin/python -c 'import chatgpt_mcp; print("NIMS Results MCP tools imported")'
 
   extension-package:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}

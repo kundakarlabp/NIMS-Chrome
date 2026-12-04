@@ -9,7 +9,7 @@ const background = fs.readFileSync(new URL('../src/background.js', import.meta.u
 const processor = fs.readFileSync(new URL('../src/contentScript.js', import.meta.url), 'utf8');
 
 test('manifest contains only dashboard retrieval runtime surfaces', () => {
-  assert.equal(manifest.version, '0.6.10');
+  assert.equal(manifest.version, '0.6.11');
   assert.equal(manifest.side_panel, undefined);
   assert.equal(manifest.action, undefined);
   const files = manifest.content_scripts.flatMap(entry => entry.js || []);
@@ -147,4 +147,36 @@ test('runtime scripts compile', () => {
   assert.doesNotThrow(() => new Function(bulkCapture));
   assert.doesNotThrow(() => new Function(bulkUi));
   assert.doesNotThrow(() => new Function(bulkNormalizer));
+});
+
+
+test('ChatGPT tools use the existing dashboard and local helper only', () => {
+  for (const token of [
+    'NIMS_CHATGPT_NEXT',
+    'NIMS_CHATGPT_SESSION',
+    'NIMS_CHATGPT_AWAITING_AUTH',
+    'NIMS_CHATGPT_HEARTBEAT',
+    'NIMS_CHATGPT_COMPLETE',
+    'NIMS_CHATGPT_REPORT_COMPLETE',
+    'NIMS_FETCH_REPORT',
+    '127.0.0.1:8765'
+  ]) {
+    assert.ok((dashboardBridge + background).includes(token), 'Missing bridge contract: ' + token);
+  }
+  assert.match(background, /isDashboardBridgeSender/);
+  assert.match(background, /settings\.mode === "local"/);
+  assert.match(dashboardBridge, /identityVerified !== true/);
+  assert.match(dashboardBridge, /KBP_NIMS_BULK_RESULTS/);
+});
+
+test('ChatGPT bridge never automates NIMS login or CAPTCHA', () => {
+  assert.match(dashboardBridge, /NIMS_DASHBOARD_LOGIN/);
+  assert.match(dashboardBridge, /NIMS_DASHBOARD_STATUS/);
+  assert.match(background, /openDashboardLogin\(sender\)/);
+  assert.doesNotMatch(dashboardBridge, /captchaSolver|solveCaptcha|otpValue/i);
+});
+
+test('extension does not retain obsolete hosting provider permissions', () => {
+  assert.equal(manifest.host_permissions.some(pattern => /railway/i.test(pattern)), false);
+  assert.doesNotMatch(background, /Railway/i);
 });
