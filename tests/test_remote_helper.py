@@ -144,7 +144,7 @@ def test_local_mode_cache_enabled_by_default(monkeypatch) -> None:
     assert response.json()["cache_enabled"] is True
 
 
-def test_railway_dockerfile_uses_repo_root_helper_context() -> None:
+def test_helper_dockerfile_uses_repo_root_context() -> None:
     dockerfile = (ROOT / "helper" / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY helper/requirements.txt ./requirements.txt" in dockerfile
     assert "COPY helper/ ." in dockerfile
@@ -158,7 +158,7 @@ def test_local_mode_preserves_existing_no_key_behavior(monkeypatch) -> None:
 
 def test_remote_cors_origin_list_never_contains_wildcard(monkeypatch) -> None:
     monkeypatch.setenv("NIMS_HELPER_REMOTE_MODE", "true")
-    monkeypatch.setenv("NIMS_HELPER_ALLOWED_ORIGINS", "*,https://example.up.railway.app,chrome-extension://abc")
+    monkeypatch.setenv("NIMS_HELPER_ALLOWED_ORIGINS", "*,https://example.invalid,chrome-extension://abc")
     origins = allowed_origins()
     assert "*" not in origins
     assert origins == ["https://example.up.railway.app", "chrome-extension://abc"]
