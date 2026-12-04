@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import base64
 import sys
 
 from fastapi.testclient import TestClient
@@ -202,3 +203,133 @@ def test_local_token_is_generated_once_with_private_file(monkeypatch, tmp_path) 
     assert len(first) >= 32
     assert first == second
     assert token_file.exists()
+
+
+def create_completed_source_job(client: TestClient) -> dict:
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    completed = client.post(
+        "/chatgpt/complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": job["job_id"],
+            "request_id": job["request_id"],
+            "cr_no": CR,
+            "payload": verified_bundle(),
+        },
+    )
+    assert completed.status_code == 200
+    return job
+
+
+def test_original_report_request_uses_only_a_verified_nims_printreport_url(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    source = create_completed_source_job(client)
+    created = client.post(
+        "/chatgpt/report-request",
+        headers=MCP_HEADERS,
+        json={"source_job_id": source["job_id"], "report_id": "report-1"},
+    )
+    assert created.status_code == 200
+    job = client.get("/chatgpt/next", headers=EXT_HEADERS).json()["job"]
+    assert job["kind"] == "report"
+    assert job["report"]["id"] == "report-1"
+    assert "fileName=synthetic-token.pdf" in job["report"]["url"]
+    assert client.post(
+        "/chatgpt/report-request",
+        headers=MCP_HEADERS,
+        json={"source_job_id": source["job_id"], "report_id": "missing"},
+    ).status_code == 404
+
+
+def test_original_report_text_is_released_only_after_matching_pdf_cr(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    source = create_completed_source_job(client)
+    created = client.post(
+        "/chatgpt/report-request",
+        headers=MCP_HEADERS,
+        json={"source_job_id": source["job_id"], "report_id": "report-1"},
+    ).json()
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    pdf = (
+        b"%PDF-1.4\n"
+        + f"CR No: {CR}\nPatient Name: Synthetic Patient\nCreatinine: 2.4 mg/dL\n".encode()
+    )
+    completed = client.post(
+        "/chatgpt/report-complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": created["job_id"],
+            "request_id": created["request_id"],
+            "cr_no": CR,
+            "report_id": "report-1",
+            "pdf_base64": base64.b64encode(pdf).decode(),
+            "content_type": "application/pdf",
+        },
+    )
+    assert completed.status_code == 200
+    result = client.get(
+        f"/chatgpt/result/{created['job_id']}", headers=MCP_HEADERS
+    ).json()["result"]
+    assert result["identity_status"] == "verified"
+    assert result["matched_cr"] == CR
+    assert "Creatinine: 2.4 mg/dL" in result["extracted_text"]
+    assert len(result["source_pdf_sha256"]) == 64
+
+
+def test_unlabelled_pdf_text_is_withheld_and_mismatched_cr_fails(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    source = create_completed_source_job(client)
+    created = client.post(
+        "/chatgpt/report-request",
+        headers=MCP_HEADERS,
+        json={"source_job_id": source["job_id"], "report_id": "report-1"},
+    ).json()
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    pdf = b"%PDF-1.4\nCreatinine: 2.4 mg/dL\n"
+    completed = client.post(
+        "/chatgpt/report-complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": created["job_id"],
+            "request_id": created["request_id"],
+            "cr_no": CR,
+            "report_id": "report-1",
+            "pdf_base64": base64.b64encode(pdf).decode(),
+        },
+    )
+    assert completed.status_code == 200
+    result = client.get(
+        f"/chatgpt/result/{created['job_id']}", headers=MCP_HEADERS
+    ).json()["result"]
+    assert result["identity_status"] == "unverified"
+    assert result["extracted_text"] == ""
+
+    source2 = create_completed_source_job(client)
+    created2 = client.post(
+        "/chatgpt/report-request",
+        headers=MCP_HEADERS,
+        json={"source_job_id": source2["job_id"], "report_id": "report-1"},
+    ).json()
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    wrong_pdf = b"%PDF-1.4\nCR No: 999999999999999\nCreatinine: 2.4 mg/dL\n"
+    mismatch = client.post(
+        "/chatgpt/report-complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": created2["job_id"],
+            "request_id": created2["request_id"],
+            "cr_no": CR,
+            "report_id": "report-1",
+            "pdf_base64": base64.b64encode(wrong_pdf).decode(),
+        },
+    )
+    assert mismatch.status_code == 409
+    failed = client.get(
+        f"/chatgpt/result/{created2['job_id']}", headers=MCP_HEADERS
+    ).json()
+    assert failed["status"] == "failed"
+    assert failed["result"] is None
