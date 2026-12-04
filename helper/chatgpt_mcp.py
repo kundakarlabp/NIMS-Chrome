@@ -54,34 +54,38 @@ async def api(method: str, path: str, *, body: dict[str, Any] | None = None) -> 
 
 
 def safe_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
-    """Keep source availability but never expose NIMS PRINTREPORT tokens/URLs."""
+    """Recursively remove signed URLs/tokens while retaining availability flags."""
     result = copy.deepcopy(bundle)
-    reports = result.get("reports")
-    if isinstance(reports, list):
-        for report in reports:
-            if not isinstance(report, dict):
-                continue
-            available = any(
-                bool(report.get(key))
-                for key in ("url", "source_url", "href", "token", "fileName")
+    sensitive_exact = {
+        "url", "href", "filename", "reporttoken", "sourcedocumenturl",
+        "source_document_url", "resolvedurl", "resolved_url",
+    }
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        output: dict[str, Any] = {}
+        source_available = False
+        for key, item in value.items():
+            normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
+            sensitive = (
+                normalized in sensitive_exact
+                or normalized.endswith("url")
+                or normalized.endswith("href")
+                or "token" in normalized
+                or normalized in {"filename", "file"}
             )
-            for key in (
-                "url", "source_url", "href", "token", "fileName",
-                "reportToken", "sourceDocumentUrl", "source_document_url",
-            ):
-                report.pop(key, None)
-            report["original_document_available"] = available
-    observations = result.get("results")
-    if isinstance(observations, list):
-        for item in observations:
-            if not isinstance(item, dict):
+            if sensitive:
+                source_available = source_available or bool(item)
                 continue
-            available = bool(item.get("pdfUrl") or item.get("pdf_url"))
-            item.pop("pdfUrl", None)
-            item.pop("pdf_url", None)
-            if available:
-                item["original_document_available"] = True
-    return result
+            output[key] = clean(item)
+        if source_available:
+            output["original_document_available"] = True
+        return output
+
+    return clean(result)
 
 
 def present_job_status(data: dict[str, Any], job_id: str) -> dict[str, Any]:
