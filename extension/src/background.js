@@ -122,6 +122,54 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "NIMS_CHATGPT_NEXT") {
+    if (!isDashboardBridgeSender(sender)) {
+      sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
+      return false;
+    }
+    getHelperSettings().then(settings => settings.mode === "local"
+      ? callHelper("/chatgpt/next")
+      : { ok: false, error: "NIMS ChatGPT requires the local helper; remote helper mode is disabled." }
+    ).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "NIMS_CHATGPT_SESSION") {
+    if (!isDashboardBridgeSender(sender)) {
+      sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
+      return false;
+    }
+    callLocalChatGptHelper("/chatgpt/session", message.body || {}).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "NIMS_CHATGPT_AWAITING_AUTH") {
+    if (!isDashboardBridgeSender(sender)) {
+      sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
+      return false;
+    }
+    callLocalChatGptHelper("/chatgpt/awaiting-auth", message.body || {}).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "NIMS_CHATGPT_COMPLETE") {
+    if (!isDashboardBridgeSender(sender)) {
+      sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
+      return false;
+    }
+    callLocalChatGptHelper("/chatgpt/complete", message.body || {}).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "NIMS_CHATGPT_FAIL") {
+    if (!isDashboardBridgeSender(sender)) {
+      sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
+      return false;
+    }
+    callLocalChatGptHelper("/chatgpt/fail", message.body || {}).then(sendResponse);
+    return true;
+  }
+
   if (message.type === "NIMS_SESSION_STATE") {
     handleDashboardSessionState(message.state || {}, sender).then(() => sendResponse({ ok: true }));
     return true;
@@ -175,6 +223,23 @@ async function callHelper(path, options = {}) {
       error: `Local helper is not reachable at 127.0.0.1:8765. Start the helper and retry. Details: ${error.message}`
     };
   }
+}
+
+function isDashboardBridgeSender(sender) {
+  const url = String(sender && sender.tab && sender.tab.url || "");
+  return url.startsWith("https://nims-results-cockpit-ne5nig.v2.appdeploy.ai/");
+}
+
+async function callLocalChatGptHelper(path, body) {
+  const settings = await getHelperSettings();
+  if (settings.mode !== "local") {
+    return { ok: false, error: "NIMS ChatGPT requires the local helper; remote helper mode is disabled." };
+  }
+  return callHelper(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
 }
 
 async function getHelperSettings() {
