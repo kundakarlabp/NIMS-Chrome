@@ -244,10 +244,12 @@ def complete_request(body: CompleteRequest, request: Request) -> dict[str, Any]:
         raise HTTPException(409, "NIMS patient identity was not independently verified")
     results = body.payload.get("results")
     reports = body.payload.get("reports")
-    if not isinstance(results, list) or not results:
-        raise HTTPException(409, "No structured NIMS results were returned")
+    if not isinstance(results, list):
+        raise HTTPException(409, "NIMS structured result payload is malformed")
     if not isinstance(reports, list):
         raise HTTPException(409, "NIMS report inventory is malformed")
+    if not results and not reports:
+        raise HTTPException(409, "NIMS returned neither structured results nor a report inventory")
     if len(results) > 20000 or len(reports) > 10000:
         raise HTTPException(413, "NIMS result bundle exceeds the supported size")
     with _lock:
