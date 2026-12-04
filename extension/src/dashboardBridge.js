@@ -105,6 +105,7 @@
       body: {
         ...chatgptJobContext(job),
         report_id: report.id,
+        final_url: fetched.finalUrl || "",
         pdf_base64: fetched.base64,
         content_type: fetched.contentType || "application/pdf"
       }
