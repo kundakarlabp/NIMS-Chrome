@@ -12,6 +12,7 @@ screenshots/
 __pycache__/
 .pytest_cache/
 .venv/
+.venv-mcp/
 *.pyc
 dist/
 build/
