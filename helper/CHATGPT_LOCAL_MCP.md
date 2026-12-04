@@ -112,6 +112,10 @@ For original-report cross-checking:
 
 > Fetch the original report with report ID report-id from NIMS request job-id and compare it with the structured result.
 
+For a report link copied from NIMS:
+
+> Fetch this NIMS report link for CR 123456789012345 and verify the PDF identity before extracting its contents: [paste the NIMS PRINTREPORT link].
+
 ## Important boundaries
 
 - The clinician must complete NIMS login and CAPTCHA manually. An expired session opens the existing login flow; the connector resumes after authentication.
@@ -119,7 +123,7 @@ For original-report cross-checking:
 - The structured Custom Sheet result and report inventory are different source types. A catalogue entry is never treated as a laboratory value.
 - The requested CR echo is not sufficient. The existing connector must verify the patient banner and the returned bundle's identity provenance.
 - Original PDF text is released only when the PDF itself contains one unique, matching labelled 15-digit CR. Missing or conflicting identity means the PDF text is withheld.
-- Reports without an exact, allowlisted NIMS PRINTREPORT URL cannot be fetched by the MCP tool; use the existing dashboard's authenticated report workflow.
+- Direct links must use the exact allowlisted NIMS PRINTREPORT host/path and include its report reference. Other NIMS pages or generic URLs are rejected; use the existing dashboard's authenticated report workflow for those.
 - OCR is not performed. Scanned PDFs may remain unverified.
 - Jobs and report bytes are held in memory only, with a ten-minute expiry. The MCP client must remain local.
 - ChatGPT receives the patient data requested by the clinician. Use only with institutional authorization and in accordance with applicable patient-data and AI-use policies.
