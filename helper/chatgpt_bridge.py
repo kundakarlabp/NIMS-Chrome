@@ -10,7 +10,6 @@ import secrets
 import threading
 import time
 import uuid
-import base64
 import hashlib
 import re
 from pathlib import Path
@@ -301,12 +300,15 @@ def create_report_request(body: CreateReportRequest, request: Request) -> dict[s
         patient = source["result"].get("patient") or {}
         if patient.get("provenance", {}).get("identityVerified") is not True:
             raise HTTPException(409, "Source NIMS patient identity is not verified")
-        report = next((
+        matches = [
             item for item in source["result"].get("reports", [])
             if isinstance(item, dict) and str(item.get("id", "")) == body.report_id
-        ), None)
-        if not report:
+        ]
+        if not matches:
             raise HTTPException(404, "Report is not present in the verified NIMS inventory")
+        if len(matches) != 1:
+            raise HTTPException(409, "Report ID is ambiguous in the NIMS inventory")
+        report = matches[0]
         if not _verified_report_url(report.get("url")):
             raise HTTPException(409, "No verified direct NIMS PDF link is available for this report")
         active = _active_locked()
