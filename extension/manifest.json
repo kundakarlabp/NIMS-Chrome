@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "NIMS Results Connector",
-  "version": "0.6.10",
-  "description": "Desktop NIMS connector: persistent manual login popup handoff, structured API-first retrieval, stage diagnostics and verified report inventory.",
+  "version": "0.6.11",
+  "description": "Desktop NIMS connector: manual login, structured results, verified reports and local ChatGPT MCP access.",
   "permissions": [
     "storage",
     "activeTab",
