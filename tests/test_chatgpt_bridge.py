@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "helper"))
+
+import chatgpt_bridge as bridge  # noqa: E402
+from main import app  # noqa: E402
+
+CR = "123456789012345"
+TOKEN = "synthetic-local-mcp-token-0123456789abcdef"
+MCP_HEADERS = {"Authorization": "Bearer " + TOKEN}
+EXT_HEADERS = {"Origin": "chrome-extension://synthetic-test-extension"}
+
+
+def setup_local(monkeypatch) -> None:
+    monkeypatch.delenv("NIMS_HELPER_REMOTE_MODE", raising=False)
+    monkeypatch.setenv("NIMS_CHATGPT_LOCAL_TOKEN", TOKEN)
+    bridge.reset_state_for_tests()
+
+
+def create_job(client: TestClient) -> dict:
+    response = client.post("/chatgpt/request", headers=MCP_HEADERS, json={"cr_no": CR})
+    assert response.status_code == 200
+    return response.json()
+
+
+def verified_bundle(cr: str = CR) -> dict:
+    return {
+        "schemaVersion": "nims-clinical-bundle/1.0",
+        "source": "nims_bulk_api",
+        "patient": {
+            "crNo": cr,
+            "name": "Synthetic Patient",
+            "provenance": {"source": "nims", "identityVerified": True},
+        },
+        "results": [
+            {
+                "group": "Renal function",
+                "test": "Serum creatinine",
+                "parameter": "Creatinine",
+                "date": "2026-12-04",
+                "value": "2.4",
+                "unit": "mg/dL",
+                "provenance": {"source": "nims", "retrieval": "nims_bulk_api"},
+            }
+        ],
+        "reports": [
+            {
+                "id": "report-1",
+                "title": "Serum creatinine",
+                "date": "2026-12-04",
+                "url": "https://www.nimsts.edu.in/report?fileName=synthetic-token.pdf",
+            }
+        ],
+        "coverage": {"resultCount": 1, "reportCount": 1},
+    }
+
+
+def test_mcp_request_requires_local_token(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    missing = client.post("/chatgpt/request", json={"cr_no": CR})
+    wrong = client.post(
+        "/chatgpt/request",
+        headers={"Authorization": "Bearer wrong"},
+        json={"cr_no": CR},
+    )
+    assert missing.status_code == 401
+    assert wrong.status_code == 401
+
+
+def test_cr_validation_and_single_active_request(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    invalid = client.post("/chatgpt/request", headers=MCP_HEADERS, json={"cr_no": "123"})
+    assert invalid.status_code == 422
+    create_job(client)
+    duplicate = client.post("/chatgpt/request", headers=MCP_HEADERS, json={"cr_no": CR})
+    assert duplicate.status_code == 409
+
+
+def test_extension_origin_required_and_job_is_claimed_once(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    denied = client.get("/chatgpt/next", headers={"Origin": "https://example.invalid"})
+    assert denied.status_code == 403
+    claimed = client.get("/chatgpt/next", headers=EXT_HEADERS)
+    assert claimed.status_code == 200
+    assert claimed.json()["job"]["job_id"] == job["job_id"]
+    assert client.get("/chatgpt/next", headers=EXT_HEADERS).json()["job"] is None
+
+
+def test_manual_auth_wait_can_resume_and_connection_status_is_non_phi(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    waiting = client.post(
+        "/chatgpt/awaiting-auth",
+        headers=EXT_HEADERS,
+        json={"job_id": job["job_id"], "request_id": job["request_id"], "cr_no": CR},
+    )
+    assert waiting.status_code == 200
+    client.post(
+        "/chatgpt/session",
+        headers=EXT_HEADERS,
+        json={"logged_in": True, "state": "logged_in"},
+    )
+    status = client.get("/chatgpt/status", headers=MCP_HEADERS)
+    assert status.status_code == 200
+    assert status.json()["extension_connected"] is True
+    assert status.json()["nims_authenticated"] is True
+    assert "cr_no" not in status.json()
+    assert status.json()["storage"] == "memory_only"
+
+
+def test_completion_rejects_wrong_patient_and_unverified_identity(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    body = {
+        "job_id": job["job_id"],
+        "request_id": job["request_id"],
+        "cr_no": CR,
+        "payload": verified_bundle("999999999999999"),
+    }
+    assert client.post("/chatgpt/complete", headers=EXT_HEADERS, json=body).status_code == 409
+    bad = verified_bundle()
+    bad["patient"]["provenance"]["identityVerified"] = False
+    body["payload"] = bad
+    assert client.post("/chatgpt/complete", headers=EXT_HEADERS, json=body).status_code == 409
+
+
+def test_only_identity_verified_bundle_is_returned_to_mcp(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    completed = client.post(
+        "/chatgpt/complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": job["job_id"],
+            "request_id": job["request_id"],
+            "cr_no": CR,
+            "payload": verified_bundle(),
+        },
+    )
+    assert completed.status_code == 200
+    result = client.get(f"/chatgpt/result/{job['job_id']}", headers=MCP_HEADERS)
+    assert result.status_code == 200
+    assert result.json()["status"] == "completed"
+    assert result.json()["result"]["patient"]["crNo"] == CR
+    assert result.json()["result"]["results"][0]["value"] == "2.4"
+    assert client.post(f"/chatgpt/ack/{job['job_id']}", headers=MCP_HEADERS).status_code == 200
+    assert client.get(f"/chatgpt/result/{job['job_id']}", headers=MCP_HEADERS).status_code == 404
+
+
+def test_failed_request_does_not_return_clinical_payload(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    failed = client.post(
+        "/chatgpt/fail",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": job["job_id"],
+            "request_id": job["request_id"],
+            "cr_no": CR,
+            "error": "Synthetic source timeout",
+        },
+    )
+    assert failed.status_code == 200
+    result = client.get(f"/chatgpt/result/{job['job_id']}", headers=MCP_HEADERS).json()
+    assert result["status"] == "failed"
+    assert result["result"] is None
+
+
+def test_expired_jobs_are_removed_from_memory(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    monkeypatch.setattr(bridge, "JOB_TTL_SECONDS", 0)
+    client = TestClient(app)
+    job = create_job(client)
+    response = client.get(f"/chatgpt/result/{job['job_id']}", headers=MCP_HEADERS)
+    assert response.status_code == 404
+
+
+def test_local_token_is_generated_once_with_private_file(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("NIMS_CHATGPT_LOCAL_TOKEN", raising=False)
+    token_file = tmp_path / "nims-chatgpt-token"
+    monkeypatch.setenv("NIMS_CHATGPT_TOKEN_FILE", str(token_file))
+    first = bridge.get_local_token()
+    second = bridge.get_local_token()
+    assert len(first) >= 32
+    assert first == second
+    assert token_file.exists()
