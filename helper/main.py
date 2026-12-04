@@ -233,8 +233,8 @@ def version() -> dict[str, Any]:
         "version": settings.version,
         "parser_version": PARSER_VERSION,
         "build": {
-            "commit_sha": os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT_SHA", ""),
-            "deployed_at": os.getenv("RAILWAY_DEPLOYMENT_ID", ""),
+            "commit_sha": os.getenv("NIMS_HELPER_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT_SHA", ""),
+            "deployed_at": os.getenv("NIMS_HELPER_DEPLOYMENT_ID", ""),
         },
     }
 
