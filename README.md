@@ -32,7 +32,7 @@ The REST endpoint is an optimization layered on top of the existing working brid
 
 - The deployed `appdeploy.ai` dashboard frontend is not included here; desktop dashboard code/deployment must be independently identified and verified.
 - The Chrome connector and native Android client are separate runtimes. Do not assume their builds or retrieval results are identical.
-- There is no mobile or ChatGPT relay, side-panel product, Chrome Web Store publishing workflow, or shared backend authentication bypass.
+- There is no mobile relay/pairing workflow, side-panel product, Chrome Web Store publishing workflow, or shared backend authentication bypass. A local-only ChatGPT MCP tool bridge is supported through the existing extension and loopback helper; it does not expose a public endpoint or upload patient data to a separate cloud relay.
 
 ## Runtime components
 
@@ -60,7 +60,7 @@ The REST endpoint is an optimization layered on top of the existing working brid
 npm ci
 npm test
 pip install -r helper/requirements-dev.txt
-PYTHONPATH=helper python -m pytest -q tests/test_parsers.py
+PYTHONPATH=helper python -m pytest -q tests/test_parsers.py tests/test_remote_helper.py tests/test_chatgpt_bridge.py
 ```
 
 ## Native Android app
