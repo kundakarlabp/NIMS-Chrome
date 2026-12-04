@@ -70,9 +70,56 @@
     if (chatgptPendingJob && chatgptPendingJob.job_id === job.job_id) chatgptPendingJob = null;
   }
 
+  async function runChatGptReportJob(job) {
+    const session = await send("NIMS_DASHBOARD_STATUS", {}, true);
+    if (!session || !session.loggedIn) {
+      await send("NIMS_DASHBOARD_LOGIN", {}, true);
+      await markChatGptAwaitingAuth(job);
+      return;
+    }
+    const report = job.report || {};
+    if (!report.id || !report.url) {
+      await failChatGptJob(job, "No verified original NIMS PDF link is available for this report.");
+      return;
+    }
+    const fetched = await send("NIMS_FETCH_REPORT", {
+      row: {
+        id: report.id,
+        source_url: report.url,
+        href: report.url,
+        report_name: report.title || "NIMS source report",
+        date_sent: report.date || ""
+      }
+    }, true);
+    if (!fetched || fetched.ok === false || !fetched.base64) {
+      await failChatGptJob(job, fetched && fetched.error || "The original NIMS report could not be fetched.");
+      return;
+    }
+    const completed = await send("NIMS_CHATGPT_REPORT_COMPLETE", {
+      body: {
+        ...chatgptJobContext(job),
+        report_id: report.id,
+        pdf_base64: fetched.base64,
+        content_type: fetched.contentType || "application/pdf"
+      }
+    }, true);
+    if (!completed || completed.ok === false || !completed.data || completed.data.ok === false) {
+      await failChatGptJob(job, completed && completed.error || "The local PDF identity check failed.");
+      return;
+    }
+    if (chatgptPendingJob && chatgptPendingJob.job_id === job.job_id) {
+      chatgptPendingJob = null;
+      scheduleChatGptPoll(1000);
+    }
+  }
+
   async function runChatGptJob(job) {
     if (!job || chatgptPendingJob) return;
     chatgptPendingJob = job;
+    if (job.kind === "report") {
+      await runChatGptReportJob(job);
+      return;
+    }
     const response = await send("NIMS_DASHBOARD_FETCH_CR", {
       crNo: job.cr_no,
       requestId: job.request_id
@@ -84,14 +131,17 @@
     if (!response || response.ok === false) {
       await failChatGptJob(job, response && response.error || "NIMS retrieval failed.");
     }
-    // Successful retrieval is completed only when the matching, identity-verified
-    // KBP_NIMS_BULK_RESULTS event returns from the existing background pipeline.
+    // Results are completed only by the matching, identity-verified bundle event.
   }
 
   async function resumeChatGptJob() {
     const job = chatgptPendingJob;
     if (!job || !job.awaitingAuth) return;
     job.awaitingAuth = false;
+    if (job.kind === "report") {
+      await runChatGptReportJob(job);
+      return;
+    }
     const response = await send("NIMS_DASHBOARD_FETCH_CR", {
       crNo: job.cr_no,
       requestId: job.request_id
