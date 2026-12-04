@@ -301,6 +301,7 @@ def test_unlabelled_pdf_text_is_withheld_and_mismatched_cr_fails(monkeypatch) ->
             "request_id": created["request_id"],
             "cr_no": CR,
             "report_id": "report-1",
+            "final_url": "https://www.nimsts.edu.in/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt?hmode=PRINTREPORT&fileName=synthetic-token.pdf",
             "pdf_base64": base64.b64encode(pdf).decode(),
         },
     )
@@ -327,6 +328,7 @@ def test_unlabelled_pdf_text_is_withheld_and_mismatched_cr_fails(monkeypatch) ->
             "request_id": created2["request_id"],
             "cr_no": CR,
             "report_id": "report-1",
+            "final_url": "https://www.nimsts.edu.in/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt?hmode=PRINTREPORT&fileName=synthetic-token.pdf",
             "pdf_base64": base64.b64encode(wrong_pdf).decode(),
         },
     )
