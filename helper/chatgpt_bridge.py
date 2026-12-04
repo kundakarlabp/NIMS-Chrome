@@ -10,7 +10,11 @@ import secrets
 import threading
 import time
 import uuid
+import base64
+import hashlib
+import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -138,6 +142,17 @@ class SessionRequest(BaseModel):
     state: str = Field(default="unknown", max_length=40)
 
 
+class CreateReportRequest(BaseModel):
+    source_job_id: str = Field(min_length=32, max_length=64)
+    report_id: str = Field(min_length=1, max_length=200)
+
+
+class ReportCompleteRequest(JobEvent):
+    report_id: str = Field(min_length=1, max_length=200)
+    pdf_base64: str = Field(min_length=20, max_length=30_000_000)
+    content_type: str = Field(default="application/pdf", max_length=100)
+
+
 @router.post("/request")
 def create_request(body: CreateRequest, request: Request) -> dict[str, Any]:
     require_local_mcp(request)
@@ -196,7 +211,10 @@ def next_request(request: Request) -> dict[str, Any]:
         job["updated_monotonic"] = now
         if candidate_id in _queue:
             _queue.remove(candidate_id)
-        return {"ok": True, "job": _job_ref(job)}
+        result = _job_ref(job)
+        if job["kind"] == "report":
+            result["report"] = dict(job["report"])
+        return {"ok": True, "job": result}
 
 
 @router.post("/awaiting-auth")
@@ -254,6 +272,120 @@ def complete_request(body: CompleteRequest, request: Request) -> dict[str, Any]:
         job["status"] = "completed"
         job["updated_monotonic"] = time.monotonic()
     return {"ok": True, "status": "completed"}
+
+
+def _verified_report_url(raw: Any) -> bool:
+    value = str(raw or "").strip()
+    try:
+        parsed = urlsplit(value)
+        query = parse_qs(parsed.query)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname in {"nimsts.edu.in", "www.nimsts.edu.in"}
+            and parsed.path == "/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt"
+            and query.get("hmode") == ["PRINTREPORT"]
+            and bool(query.get("fileName", [""])[0])
+        )
+    except Exception:
+        return False
+
+
+@router.post("/report-request")
+def create_report_request(body: CreateReportRequest, request: Request) -> dict[str, Any]:
+    require_local_mcp(request)
+    with _lock:
+        _prune_locked()
+        source = _jobs.get(body.source_job_id)
+        if not source or source["status"] != "completed" or not isinstance(source.get("result"), dict):
+            raise HTTPException(404, "Completed NIMS results request not found")
+        patient = source["result"].get("patient") or {}
+        if patient.get("provenance", {}).get("identityVerified") is not True:
+            raise HTTPException(409, "Source NIMS patient identity is not verified")
+        report = next((
+            item for item in source["result"].get("reports", [])
+            if isinstance(item, dict) and str(item.get("id", "")) == body.report_id
+        ), None)
+        if not report:
+            raise HTTPException(404, "Report is not present in the verified NIMS inventory")
+        if not _verified_report_url(report.get("url")):
+            raise HTTPException(409, "No verified direct NIMS PDF link is available for this report")
+        active = _active_locked()
+        if active:
+            raise HTTPException(409, "Another NIMS retrieval is already in progress")
+        job_id = uuid.uuid4().hex
+        request_id = "chatgpt-" + uuid.uuid4().hex
+        job = {
+            "job_id": job_id,
+            "request_id": request_id,
+            "cr_no": source["cr_no"],
+            "kind": "report",
+            "status": "queued",
+            "created_monotonic": time.monotonic(),
+            "updated_monotonic": time.monotonic(),
+            "result": None,
+            "error": "",
+            "report": {
+                "id": body.report_id,
+                "title": str(report.get("title", ""))[:300],
+                "date": str(report.get("date", ""))[:80],
+                "url": str(report["url"]),
+            },
+        }
+        _jobs[job_id] = job
+        _queue.append(job_id)
+    return {"ok": True, "job_id": job_id, "request_id": request_id, "status": "queued"}
+
+
+@router.post("/report-complete")
+def complete_report(body: ReportCompleteRequest, request: Request) -> dict[str, Any]:
+    require_extension(request)
+    from parsers.pdf_text import decode_report_bytes, extract_text_from_bytes
+
+    try:
+        pdf_bytes = decode_report_bytes(body.pdf_base64)
+    except Exception:
+        raise HTTPException(422, "Original report payload could not be decoded") from None
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(415, "NIMS did not return a PDF document")
+    text, errors = extract_text_from_bytes(pdf_bytes)
+    matches = set(re.findall(
+        r"(?i)\b(?:patient\s*)?CR\s*(?:No\.?|Number)\s*[:#-]?\s*(\d{15})\b",
+        text or "",
+    ))
+    with _lock:
+        _prune_locked()
+        job = _jobs.get(body.job_id)
+        if not job or job["request_id"] != body.request_id or job["cr_no"] != body.cr_no:
+            raise HTTPException(404, "NIMS report request not found")
+        if job["kind"] != "report" or job["report"]["id"] != body.report_id:
+            raise HTTPException(409, "NIMS report identity does not match the requested document")
+        if job["status"] not in {"running", "awaiting_auth"}:
+            raise HTTPException(409, "NIMS report request is not active")
+        if len(matches) > 1 or (matches and body.cr_no not in matches):
+            job["status"] = "failed"
+            job["error"] = "The original PDF contains a conflicting CR number"
+            job["updated_monotonic"] = time.monotonic()
+            raise HTTPException(409, job["error"])
+        verified = len(matches) == 1 and body.cr_no in matches and bool(text.strip())
+        job["result"] = {
+            "report_id": body.report_id,
+            "title": job["report"]["title"],
+            "date": job["report"]["date"],
+            "identity_status": "verified" if verified else "unverified",
+            "matched_cr": body.cr_no if verified else "",
+            "source_pdf_sha256": hashlib.sha256(pdf_bytes).hexdigest(),
+            "byte_length": len(pdf_bytes),
+            "content_type": body.content_type,
+            "extracted_text": (text or "")[:200000] if verified else "",
+            "text_truncated": bool(verified and len(text or "") > 200000),
+            "extraction_errors": errors if not verified else [],
+            "warnings": [] if verified else [
+                "The original PDF did not contain a uniquely labelled matching 15-digit CR number. Its text is withheld from ChatGPT to prevent cross-patient attribution."
+            ],
+        }
+        job["status"] = "completed"
+        job["updated_monotonic"] = time.monotonic()
+    return {"ok": True, "status": "completed", "identity_status": "verified" if verified else "unverified"}
 
 
 @router.post("/fail")
