@@ -130,6 +130,9 @@ def rate_limit_response(request: Request, request_id: str, settings: RuntimeSett
 
 
 app = FastAPI(title="NIMS Fast Summary Helper", version=APP_VERSION)
+from chatgpt_bridge import router as chatgpt_router
+app.include_router(chatgpt_router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins(),
