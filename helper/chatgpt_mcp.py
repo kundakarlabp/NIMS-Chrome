@@ -136,7 +136,9 @@ async def fetch_nims_report_from_link(cr_number: str, report_url: str) -> dict[s
 
     Supply the 15-digit CR and the exact NIMS PRINTREPORT link. The helper
     allowlists the NIMS host/path, and PDF text is released only after the
-    document itself contains a uniquely labelled matching CR number.
+    document itself contains a uniquely labelled matching CR number. The URL
+    may contain a bearer-like fileName token and is included in this tool call;
+    prefer CR-based retrieval when you do not want that token in the chat.
     """
     cr = str(cr_number or "").strip()
     url = str(report_url or "").strip()
