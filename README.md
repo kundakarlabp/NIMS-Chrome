@@ -46,13 +46,13 @@ The REST endpoint is an optimization layered on top of the existing working brid
 ## Routine use
 
 1. Keep the validated connector loaded in Chrome.
-2. Open the dashboard.
-3. Click **Connect NIMS**.
-4. Complete NIMS login and CAPTCHA manually. If a CR request started while logged out, the same CR resumes automatically after login.
-5. Return to the dashboard; it detects the authenticated session.
+2. Start the existing local PDF helper on 127.0.0.1:8765.
+3. Open the NIMS Results Cockpit dashboard.
+4. Click **Connect NIMS**.
+5. Complete NIMS login and CAPTCHA manually. If a CR request started while logged out, the same CR resumes automatically after login.
 6. Enter the 15-digit CR and click **Get results**.
-7. REST is attempted first. If it cannot supply usable reports, the dashboard automatically uses the authenticated browser bridge.
-8. The dashboard's connection help can read masked parser-helper status and save the optional remote helper URL/API key directly into extension-local storage; the full key is never read back into the page.
+7. The connector retrieves structured Custom Sheet values first, enriches them with the report inventory, and uses REST/browser report parsing only as bounded fallbacks.
+8. For direct ChatGPT retrieval, configure the local MCP connection described in [CHATGPT_LOCAL_MCP.md](helper/CHATGPT_LOCAL_MCP.md). ChatGPT can retrieve by CR or by a pasted NIMS PRINTREPORT link plus CR. Original PDF text is returned only after the PDF's own CR is verified.
 
 ## Development validation
 
