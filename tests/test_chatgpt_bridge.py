@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "helper"))
 
 import chatgpt_bridge as bridge  # noqa: E402
 from main import app  # noqa: E402
-from chatgpt_mcp import safe_bundle  # noqa: E402
+from chatgpt_contracts import safe_bundle  # noqa: E402
+from chatgpt_security import get_local_token  # noqa: E402
 
 CR = "123456789012345"
 TOKEN = "synthetic-local-mcp-token-0123456789abcdef"
@@ -199,7 +200,7 @@ def test_local_token_is_generated_once_with_private_file(monkeypatch, tmp_path) 
     monkeypatch.delenv("NIMS_CHATGPT_LOCAL_TOKEN", raising=False)
     token_file = tmp_path / "nims-chatgpt-token"
     monkeypatch.setenv("NIMS_CHATGPT_TOKEN_FILE", str(token_file))
-    first = bridge.get_local_token()
+    first = get_local_token()
     second = bridge.get_local_token()
     assert len(first) >= 32
     assert first == second
