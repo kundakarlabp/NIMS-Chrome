@@ -264,6 +264,12 @@
     post(message.eventType, payload);
 
     if (message.eventType === "KBP_NIMS_STATUS") {
+      send("NIMS_CHATGPT_SESSION", {
+        body: {
+          logged_in: Boolean(payload.loggedIn),
+          state: String(payload.state || (payload.loggedIn ? "logged_in" : "logged_out"))
+        }
+      }, false).catch(() => {});
       if (payload.loggedIn && chatgptPendingJob && chatgptPendingJob.awaitingAuth) {
         resumeChatGptJob().catch(() => {});
       }
