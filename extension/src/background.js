@@ -196,7 +196,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 async function callHelper(path, options = {}) {
   const settings = await getHelperSettings();
   if (settings.mode === "remote" && !settings.url) {
-    return { ok: false, error: "Set Railway helper URL first." };
+    return { ok: false, error: "Set the remote helper URL first." };
   }
   const baseUrl = normalizeHelperUrl(settings.url || DEFAULT_HELPER);
   const url = `${baseUrl}${path}`;
@@ -216,7 +216,7 @@ async function callHelper(path, options = {}) {
     return { ok: true, data };
   } catch (error) {
     if (settings.mode === "remote") {
-      return { ok: false, error: `Remote helper is not reachable. Check Railway helper URL. Details: ${error.message}` };
+      return { ok: false, error: `Remote helper is not reachable. Check the remote helper URL. Details: ${error.message}` };
     }
     return {
       ok: false,
@@ -256,7 +256,7 @@ async function saveHelperSettings(input) {
   const current = await getHelperSettings();
   const mode = input.mode === "remote" ? "remote" : "local";
   const url = mode === "remote" ? normalizeHelperUrl(input.url || current.url || "") : DEFAULT_HELPER;
-  if (mode === "remote" && !url) return { ok: false, error: "Set Railway helper URL first." };
+  if (mode === "remote" && !url) return { ok: false, error: "Set the remote helper URL first." };
   const apiKey = Object.prototype.hasOwnProperty.call(input, "apiKey") && input.apiKey ? String(input.apiKey) : current.apiKey;
   await chrome.storage.local.set({ nimsHelperSettings: { mode, url, apiKey } });
   return { ok: true, settings: safeHelperSettings({ mode, url, apiKey }) };
