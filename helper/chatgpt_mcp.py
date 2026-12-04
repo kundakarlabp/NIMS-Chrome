@@ -11,6 +11,7 @@ import os
 import re
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -23,6 +24,14 @@ CR_PATTERN = re.compile(r"^[0-9]{15}$")
 
 
 async def api(method: str, path: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    parsed = urlsplit(BASE_URL)
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or parsed.port != 8765
+        or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment
+    ):
+        raise RuntimeError("NIMS ChatGPT MCP is restricted to the local helper at 127.0.0.1:8765")
     headers = {"Authorization": "Bearer " + get_local_token()}
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(35.0, connect=3.0),
