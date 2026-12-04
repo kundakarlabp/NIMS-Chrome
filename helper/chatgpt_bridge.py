@@ -328,11 +328,15 @@ def create_report_request(body: CreateReportRequest, request: Request) -> dict[s
 @router.post("/report-complete")
 def complete_report(body: ReportCompleteRequest, request: Request) -> dict[str, Any]:
     require_extension(request)
-    final = urlsplit(body.final_url)
+    try:
+        final = urlsplit(body.final_url)
+        final_port = final.port
+    except Exception:
+        raise HTTPException(403, "Original report redirected to an unapproved NIMS host") from None
     if (
         final.scheme != "https"
         or final.hostname not in {"nimsts.edu.in", "www.nimsts.edu.in"}
-        or final.port not in {None, 443}
+        or final_port not in {None, 443}
         or final.username or final.password or final.fragment
     ):
         raise HTTPException(403, "Original report redirected to an unapproved NIMS host")
