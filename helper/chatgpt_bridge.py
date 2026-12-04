@@ -216,7 +216,7 @@ def awaiting_auth(body: JobEvent, request: Request) -> dict[str, Any]:
 
 @router.post("/session")
 def session_status(body: SessionRequest, request: Request) -> dict[str, Any]:
-    global _last_session_update, _nims_authenticated, _nims_session_state
+    global _last_extension_poll, _last_session_update, _nims_authenticated, _nims_session_state
     require_extension(request)
     with _lock:
         _last_extension_poll = time.monotonic()
