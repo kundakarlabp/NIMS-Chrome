@@ -198,6 +198,23 @@ def awaiting_auth(body: JobEvent, request: Request) -> dict[str, Any]:
     return {"ok": True, "status": "awaiting_auth"}
 
 
+@router.post("/heartbeat")
+def heartbeat(body: JobEvent, request: Request) -> dict[str, Any]:
+    global _last_extension_poll
+    require_extension(request)
+    now = time.monotonic()
+    with _lock:
+        _prune_locked(now)
+        job = _jobs.get(body.job_id)
+        if not job or job["request_id"] != body.request_id or job["cr_no"] != body.cr_no:
+            raise HTTPException(404, "NIMS request not found")
+        if job["status"] not in {"running", "awaiting_auth"}:
+            raise HTTPException(409, "NIMS request is not active")
+        job["updated_monotonic"] = now
+        _last_extension_poll = now
+    return {"ok": True}
+
+
 @router.post("/session")
 def session_status(body: SessionRequest, request: Request) -> dict[str, Any]:
     global _last_extension_poll, _last_session_update, _nims_authenticated, _nims_session_state
