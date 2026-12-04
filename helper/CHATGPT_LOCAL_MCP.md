@@ -124,6 +124,7 @@ For a report link copied from NIMS:
 - The requested CR echo is not sufficient. The existing connector must verify the patient banner and the returned bundle's identity provenance.
 - Original PDF text is released only when the PDF itself contains one unique, matching labelled 15-digit CR. Missing or conflicting identity means the PDF text is withheld.
 - Direct links must use the exact allowlisted NIMS PRINTREPORT host/path and include its report reference. Other NIMS pages or generic URLs are rejected; use the existing dashboard's authenticated report workflow for those.
+- A user-supplied PRINTREPORT link may contain a bearer-like fileName token. When using the direct-link tool, that URL is necessarily included in the ChatGPT tool request. Prefer CR-based retrieval when you want to avoid putting the report token in the conversation; the extension then retrieves report URLs locally.
 - OCR is not performed. Scanned PDFs may remain unverified.
 - Jobs and report bytes are held in memory only, with a ten-minute expiry. The MCP client must remain local.
 - ChatGPT receives the patient data requested by the clinician. Use only with institutional authorization and in accordance with applicable patient-data and AI-use policies.
