@@ -267,6 +267,7 @@ def test_original_report_text_is_released_only_after_matching_pdf_cr(monkeypatch
             "request_id": created["request_id"],
             "cr_no": CR,
             "report_id": "report-1",
+            "final_url": "https://www.nimsts.edu.in/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt?hmode=PRINTREPORT&fileName=synthetic-token.pdf",
             "pdf_base64": base64.b64encode(pdf).decode(),
             "content_type": "application/pdf",
         },
@@ -382,3 +383,29 @@ def test_pending_auth_heartbeat_prevents_stale_job_reclaim(monkeypatch) -> None:
     assert client.post("/chatgpt/awaiting-auth", headers=EXT_HEADERS, json=body).status_code == 200
     assert client.post("/chatgpt/heartbeat", headers=EXT_HEADERS, json=body).status_code == 200
     assert client.get("/chatgpt/result/" + job["job_id"], headers=MCP_HEADERS).json()["status"] == "awaiting_auth"
+
+
+def test_original_report_redirect_to_external_host_is_rejected(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    source = create_completed_source_job(client)
+    created = client.post(
+        "/chatgpt/report-request",
+        headers=MCP_HEADERS,
+        json={"source_job_id": source["job_id"], "report_id": "report-1"},
+    ).json()
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    pdf = b"%PDF-1.4\nCR No: " + CR.encode() + b"\nSynthetic result value 1.2 mg/dL\n"
+    response = client.post(
+        "/chatgpt/report-complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": created["job_id"],
+            "request_id": created["request_id"],
+            "cr_no": CR,
+            "report_id": "report-1",
+            "final_url": "https://evil.example/report.pdf",
+            "pdf_base64": base64.b64encode(pdf).decode(),
+        },
+    )
+    assert response.status_code == 403
