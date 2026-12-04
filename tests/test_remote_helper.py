@@ -161,7 +161,7 @@ def test_remote_cors_origin_list_never_contains_wildcard(monkeypatch) -> None:
     monkeypatch.setenv("NIMS_HELPER_ALLOWED_ORIGINS", "*,https://example.invalid,chrome-extension://abc")
     origins = allowed_origins()
     assert "*" not in origins
-    assert origins == ["https://example.up.railway.app", "chrome-extension://abc"]
+    assert origins == ["https://example.invalid", "chrome-extension://abc"]
 
 
 def test_request_too_large_returns_413(monkeypatch) -> None:
