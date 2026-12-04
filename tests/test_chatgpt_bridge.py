@@ -438,3 +438,27 @@ def test_direct_user_report_link_is_allowlisted_and_kept_local(monkeypatch) -> N
         headers=MCP_HEADERS,
         json={"cr_no": CR, "report_url": "https://www.nimsts.edu.in/other/page?fileName=x"},
     ).status_code == 403
+
+
+def test_verified_report_only_bundle_is_accepted_when_custom_sheet_is_empty(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    job = create_job(client)
+    client.get("/chatgpt/next", headers=EXT_HEADERS)
+    payload = verified_bundle()
+    payload["results"] = []
+    response = client.post(
+        "/chatgpt/complete",
+        headers=EXT_HEADERS,
+        json={
+            "job_id": job["job_id"],
+            "request_id": job["request_id"],
+            "cr_no": CR,
+            "payload": payload,
+        },
+    )
+    assert response.status_code == 200
+    result = client.get(f"/chatgpt/result/{job['job_id']}", headers=MCP_HEADERS).json()
+    assert result["status"] == "completed"
+    assert result["result"]["results"] == []
+    assert len(result["result"]["reports"]) == 1
