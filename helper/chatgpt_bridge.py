@@ -115,6 +115,7 @@ class CreateReportRequest(BaseModel):
 
 class ReportCompleteRequest(JobEvent):
     report_id: str = Field(min_length=1, max_length=200)
+    final_url: str = Field(min_length=1, max_length=2048)
     pdf_base64: str = Field(min_length=20, max_length=30_000_000)
     content_type: str = Field(default="application/pdf", max_length=100)
 
@@ -327,6 +328,14 @@ def create_report_request(body: CreateReportRequest, request: Request) -> dict[s
 @router.post("/report-complete")
 def complete_report(body: ReportCompleteRequest, request: Request) -> dict[str, Any]:
     require_extension(request)
+    final = urlsplit(body.final_url)
+    if (
+        final.scheme != "https"
+        or final.hostname not in {"nimsts.edu.in", "www.nimsts.edu.in"}
+        or final.port not in {None, 443}
+        or final.username or final.password or final.fragment
+    ):
+        raise HTTPException(403, "Original report redirected to an unapproved NIMS host")
     from parsers.pdf_text import decode_report_bytes, extract_text_from_bytes
 
     try:
