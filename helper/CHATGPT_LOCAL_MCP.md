@@ -40,7 +40,7 @@ cd helper
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements-mcp.txt
+python -m pip install -r requirements.txt
 \`\`\`
 
 ### 2. Start the existing local helper
@@ -79,7 +79,7 @@ tunnel-client init \\
   --sample sample_mcp_stdio_local \\
   --profile nims-results \\
   --tunnel-id 'ENTER_TUNNEL_ID' \\
-  --mcp-command "python /absolute/path/to/NIMS-Chrome/helper/chatgpt_mcp.py"
+  --mcp-command "/absolute/path/to/NIMS-Chrome/helper/.venv-mcp/bin/python /absolute/path/to/NIMS-Chrome/helper/chatgpt_mcp.py"
 
 tunnel-client doctor --profile nims-results --explain
 tunnel-client run --profile nims-results
