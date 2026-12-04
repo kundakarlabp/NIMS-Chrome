@@ -161,6 +161,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "NIMS_CHATGPT_REPORT_COMPLETE") {
+    if (!isDashboardBridgeSender(sender)) {
+      sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
+      return false;
+    }
+    callLocalChatGptHelper("/chatgpt/report-complete", message.body || {}).then(sendResponse);
+    return true;
+  }
+
   if (message.type === "NIMS_CHATGPT_FAIL") {
     if (!isDashboardBridgeSender(sender)) {
       sendResponse({ ok: false, error: "NIMS ChatGPT bridge requires the existing dashboard tab." });
