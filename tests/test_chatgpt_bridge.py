@@ -351,3 +351,22 @@ def test_chatgpt_bundle_preserves_result_values_and_provenance() -> None:
     assert result["value"] == "2.4"
     assert result["unit"] == "mg/dL"
     assert result["provenance"]["retrieval"] == "nims_bulk_api"
+
+
+def test_chatgpt_bundle_recursively_redacts_nested_url_and_token_fields() -> None:
+    original = verified_bundle()
+    original["reportInventory"] = {
+        "items": [{
+            "report_url": "https://nimsts.edu.in/PRINTREPORT?fileName=hidden.pdf",
+            "reportToken": "private-token",
+            "title": "CBC",
+        }]
+    }
+    cleaned = safe_bundle(original)
+    item = cleaned["reportInventory"]["items"][0]
+    assert item["title"] == "CBC"
+    assert item["original_document_available"] is True
+    assert "report_url" not in item
+    assert "reportToken" not in item
+    assert "hidden.pdf" not in str(cleaned)
+    assert "private-token" not in str(cleaned)
