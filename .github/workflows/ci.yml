@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for removed in mobile shared scripts railway.json .dockerignore; do
+          for removed in mobile shared scripts .dockerignore; do
             test ! -e "$removed"
           done
           test ! -e dashboard/mobileRelay.ts
