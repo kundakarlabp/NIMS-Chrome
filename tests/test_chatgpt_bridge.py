@@ -411,3 +411,30 @@ def test_original_report_redirect_to_external_host_is_rejected(monkeypatch) -> N
         },
     )
     assert response.status_code == 403
+
+
+def test_direct_user_report_link_is_allowlisted_and_kept_local(monkeypatch) -> None:
+    setup_local(monkeypatch)
+    client = TestClient(app)
+    valid_url = "https://www.nimsts.edu.in/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt?hmode=PRINTREPORT&fileName=user-supplied-token.pdf"
+    created = client.post(
+        "/chatgpt/report-link-request",
+        headers=MCP_HEADERS,
+        json={"cr_no": CR, "report_url": valid_url},
+    )
+    assert created.status_code == 200
+    job = client.get("/chatgpt/next", headers=EXT_HEADERS).json()["job"]
+    assert job["kind"] == "report"
+    assert job["cr_no"] == CR
+    assert job["report"]["url"] == valid_url
+    assert "user-supplied-token" in job["report"]["url"]
+    assert client.post(
+        "/chatgpt/report-link-request",
+        headers=MCP_HEADERS,
+        json={"cr_no": CR, "report_url": "https://evil.example/report.pdf"},
+    ).status_code == 403
+    assert client.post(
+        "/chatgpt/report-link-request",
+        headers=MCP_HEADERS,
+        json={"cr_no": CR, "report_url": "https://www.nimsts.edu.in/other/page?fileName=x"},
+    ).status_code == 403
