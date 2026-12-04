@@ -1,0 +1,172 @@
+"""Local stdio MCP tools for ChatGPT. Run through OpenAI Secure MCP Tunnel.
+
+This process calls only the loopback FastAPI helper. It never connects to NIMS
+directly and never receives NIMS credentials or browser cookies.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import os
+import re
+import time
+from typing import Any
+
+import httpx
+from mcp.server.fastmcp import FastMCP
+
+from chatgpt_bridge import get_local_token
+
+mcp = FastMCP("NIMS Results")
+BASE_URL = os.getenv("NIMS_CHATGPT_HELPER_URL", "http://127.0.0.1:8765").rstrip("/")
+CR_PATTERN = re.compile(r"^[0-9]{15}$")
+
+
+async def api(method: str, path: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    headers = {"Authorization": "Bearer " + get_local_token()}
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(35.0, connect=3.0),
+        trust_env=False,
+        follow_redirects=False,
+    ) as client:
+        response = await client.request(
+            method, BASE_URL + path, json=body, headers=headers
+        )
+    if response.status_code >= 400:
+        try:
+            detail = response.json().get("detail", "Local NIMS helper request failed")
+        except Exception:
+            detail = "Local NIMS helper request failed"
+        raise RuntimeError(f"{detail} (HTTP {response.status_code})")
+    data = response.json()
+    if not isinstance(data, dict):
+        raise RuntimeError("Local NIMS helper returned an invalid response")
+    return data
+
+
+def safe_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Keep source availability but never expose NIMS PRINTREPORT tokens/URLs."""
+    result = copy.deepcopy(bundle)
+    reports = result.get("reports")
+    if isinstance(reports, list):
+        for report in reports:
+            if not isinstance(report, dict):
+                continue
+            available = any(
+                bool(report.get(key))
+                for key in ("url", "source_url", "href", "token", "fileName")
+            )
+            for key in (
+                "url", "source_url", "href", "token", "fileName",
+                "reportToken", "sourceDocumentUrl", "source_document_url",
+            ):
+                report.pop(key, None)
+            report["original_document_available"] = available
+    observations = result.get("results")
+    if isinstance(observations, list):
+        for item in observations:
+            if not isinstance(item, dict):
+                continue
+            available = bool(item.get("pdfUrl") or item.get("pdf_url"))
+            item.pop("pdfUrl", None)
+            item.pop("pdf_url", None)
+            if available:
+                item["original_document_available"] = True
+    return result
+
+
+def present_job_status(data: dict[str, Any], job_id: str) -> dict[str, Any]:
+    status = data.get("status", "unknown")
+    if status == "completed" and isinstance(data.get("result"), dict):
+        bundle = safe_bundle(data["result"])
+        return {
+            "ok": True,
+            "status": "completed",
+            "job_id": job_id,
+            "patient": bundle.get("patient", {}),
+            "source": bundle.get("source", ""),
+            "retrieved_at": bundle.get("retrievedAt", bundle.get("generatedAt", "")),
+            "coverage": bundle.get("coverage", {}),
+            "retrieval": bundle.get("retrieval", {}),
+            "results": bundle.get("results", []),
+            "reports": bundle.get("reports", []),
+            "enquiry_rows": bundle.get("enquiryRows", []),
+            "report_inventory": bundle.get("reportInventory", {}),
+            "warnings": [
+                "Original NIMS report URLs are intentionally withheld from the chat response; the existing dashboard retains the authenticated links.",
+                "Structured Custom Sheet values and report inventory are independent sources. Do not treat catalogue rows as clinical results.",
+                "A non-empty response does not establish complete historical coverage; inspect the coverage and retrieval metadata.",
+            ],
+        }
+    return {
+        "ok": status not in {"failed"},
+        "status": status,
+        "job_id": job_id,
+        "error": data.get("error", ""),
+        "message": (
+            "Complete the manual NIMS login/CAPTCHA in the browser window. "
+            "The existing connector will resume this request; check this job again afterward."
+            if status == "awaiting_auth" else ""
+        ),
+    }
+
+
+@mcp.tool()
+async def get_nims_connection_status() -> dict[str, Any]:
+    """Check whether the local helper, dashboard connector and NIMS session are ready."""
+    return await api("GET", "/chatgpt/status")
+
+
+@mcp.tool()
+async def fetch_nims_results(cr_number: str) -> dict[str, Any]:
+    """Fetch a patient's current NIMS results through the existing authenticated Chrome connector.
+
+    Requires the NIMS Results Cockpit tab and local helper to be running. If the
+    NIMS session has expired, the clinician must complete the hospital login and
+    CAPTCHA manually. The tool does not automate authentication.
+    """
+    cr = str(cr_number or "").strip()
+    if not CR_PATTERN.fullmatch(cr):
+        raise ValueError("Enter the 15-digit NIMS CR number.")
+    created = await api("POST", "/chatgpt/request", body={"cr_no": cr})
+    job_id = str(created.get("job_id", ""))
+    if not job_id:
+        raise RuntimeError("Local helper did not create a retrieval job")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        data = await api("GET", f"/chatgpt/result/{job_id}")
+        status = data.get("status", "unknown")
+        if status in {"completed", "failed"}:
+            try:
+                await api("POST", f"/chatgpt/ack/{job_id}", body={})
+            except Exception:
+                pass
+            return present_job_status(data, job_id)
+        if status == "awaiting_auth":
+            return present_job_status(data, job_id)
+        await asyncio.sleep(1.0)
+    return {
+        "ok": True,
+        "status": "processing",
+        "job_id": job_id,
+        "message": "Retrieval is still running. Call get_nims_request_status with this job ID.",
+    }
+
+
+@mcp.tool()
+async def get_nims_request_status(job_id: str) -> dict[str, Any]:
+    """Check or collect a previously started NIMS retrieval, including after manual login."""
+    value = str(job_id or "").strip()
+    if not re.fullmatch(r"[a-f0-9]{32}", value):
+        raise ValueError("Invalid NIMS request job ID")
+    data = await api("GET", f"/chatgpt/result/{value}")
+    if data.get("status") in {"completed", "failed"}:
+        try:
+            await api("POST", f"/chatgpt/ack/{value}", body={})
+        except Exception:
+            pass
+    return present_job_status(data, value)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
