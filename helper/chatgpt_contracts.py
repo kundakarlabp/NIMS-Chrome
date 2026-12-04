@@ -9,11 +9,6 @@ from typing import Any
 def safe_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
     """Recursively remove signed URLs/tokens while retaining availability flags."""
     result = copy.deepcopy(bundle)
-    sensitive_exact = {
-        "url", "href", "filename", "reporttoken", "sourcedocumenturl",
-        "source_document_url", "resolvedurl", "resolved_url",
-    }
-
     def clean(value: Any) -> Any:
         if isinstance(value, list):
             return [clean(item) for item in value]
@@ -24,11 +19,12 @@ def safe_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
         for key, item in value.items():
             normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
             sensitive = (
-                normalized in sensitive_exact
-                or normalized.endswith("url")
-                or normalized.endswith("href")
+                "url" in normalized
+                or "href" in normalized
                 or "token" in normalized
-                or normalized in {"filename", "file"}
+                or "filename" in normalized
+                or normalized == "file"
+                or ("link" in normalized and isinstance(item, str) and item.lower().startswith(("http://", "https://")))
             )
             if sensitive:
                 source_available = source_available or bool(item)
