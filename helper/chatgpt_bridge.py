@@ -281,6 +281,8 @@ def _verified_report_url(raw: Any) -> bool:
         return (
             parsed.scheme == "https"
             and parsed.hostname in {"nimsts.edu.in", "www.nimsts.edu.in"}
+            and parsed.port in {None, 443}
+            and not parsed.username and not parsed.password and not parsed.fragment
             and parsed.path == "/HISInvestigationG5/new_investigation/invDuplicateResultReportPrinting.cnt"
             and query.get("hmode") == ["PRINTREPORT"]
             and bool(query.get("fileName", [""])[0])
