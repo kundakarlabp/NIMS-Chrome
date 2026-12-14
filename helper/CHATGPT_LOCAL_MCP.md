@@ -8,7 +8,7 @@ The local bridge uses:
 
 1. The existing NIMS Results Cockpit dashboard tab.
 2. The existing Chrome extension's structured Custom Sheet → report inventory → REST/browser fallback retrieval.
-3. The existing FastAPI helper on \`127.0.0.1:8765\`.
+3. The existing FastAPI helper on `127.0.0.1:8765`.
 4. A read-only stdio MCP server.
 5. OpenAI Secure MCP Tunnel, which makes the local MCP server available to supported ChatGPT clients without exposing the helper to the public internet.
 
@@ -16,14 +16,14 @@ The extension remains the only component that accesses NIMS. The MCP server does
 
 ## Data flow
 
-- ChatGPT calls \`fetch_nims_results(cr_number)\`.
+- ChatGPT calls `fetch_nims_results(cr_number)`.
 - The MCP server creates a short-lived, in-memory job in the local helper.
 - The dashboard extension polls the local helper and claims the job.
-- The existing \`fetchCrForDashboard\` pipeline retrieves the CR through the authenticated browser session.
-- The returned bundle must carry the exact requested CR and \`patient.provenance.identityVerified === true\`.
+- The existing `fetchCrForDashboard` pipeline retrieves the CR through the authenticated browser session.
+- The returned bundle must carry the exact requested CR and `patient.provenance.identityVerified === true`.
 - The local helper stores the bundle in memory for up to ten minutes and returns it to the MCP server.
-- Original NIMS report URLs and \`PRINTREPORT\` tokens are removed from the ChatGPT result.
-- \`fetch_nims_original_report(source_job_id, report_id)\` requests one report on demand. The extension fetches the original PDF with the existing NIMS session. The helper extracts text and releases it to ChatGPT only if the PDF itself contains a uniquely labelled matching 15-digit CR.
+- Original NIMS report URLs and `PRINTREPORT` tokens are removed from the ChatGPT result.
+- `fetch_nims_original_report(source_job_id, report_id)` requests one report on demand. The extension fetches the original PDF with the existing NIMS session. The helper extracts text and releases it to ChatGPT only if the PDF itself contains a uniquely labelled matching 15-digit CR.
 
 No ChatGPT job, PDF bytes, report URL, NIMS cookie, or patient result is written to a new database. The helper's existing optional PDF parser cache remains unchanged.
 
@@ -35,31 +35,31 @@ Use the same computer and Chrome profile that already has the NIMS Results exten
 
 From the repository root:
 
-\`\`\`bash
+```bash
 cd helper
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-\`\`\`
+```
 
 ### 2. Start the existing local helper
 
 In terminal 1:
 
-\`\`\`bash
+```bash
 cd /absolute/path/to/NIMS-Chrome/helper
 source .venv/bin/activate
 uvicorn main:app --host 127.0.0.1 --port 8765
-\`\`\`
+```
 
 Confirm:
 
-\`\`\`bash
+```bash
 curl --fail http://127.0.0.1:8765/health
-\`\`\`
+```
 
-The helper must bind to loopback (\`127.0.0.1\`), not \`0.0.0.0\`.
+The helper must bind to loopback (`127.0.0.1`), not `0.0.0.0`.
 
 ### 3. Install the desktop connector update
 
@@ -69,21 +69,35 @@ The existing helper setting must be **Local**. Remote helper mode is intentional
 
 ### 4. Configure Secure MCP Tunnel
 
-Create a private tunnel in OpenAI Platform settings and obtain its \`tunnel_id\` and runtime API key. Keep the API key in a local environment variable or secret manager; never paste it into ChatGPT or commit it to the repository.
+There is no need to create or deploy a separate website or ChatGPT Site for this workflow. Add the private MCP server directly in ChatGPT Plugins using the Secure MCP Tunnel connection.
 
-In terminal 2, from the helper directory with the virtual environment active:
+First install OpenAI's tunnel-client from Platform tunnel settings or the official release, then check `tunnel-client help quickstart`.
 
-\`\`\`bash
+Create a separate MCP virtual environment so the MCP SDK does not upgrade the existing PDF helper's pinned Pydantic/FastAPI dependencies:
+
+```bash
+cd /absolute/path/to/NIMS-Chrome/helper
+python3 -m venv .venv-mcp
+source .venv-mcp/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements-mcp.txt
+```
+
+Create a private tunnel in OpenAI Platform settings and obtain its `tunnel_id` and runtime API key. Associate it with the ChatGPT workspace that will use the connector. The tunnel operator needs Tunnels Read + Use; tunnel creation/editing requires Tunnels Read + Manage. Keep the API key in a local environment variable or secret manager; never paste it into ChatGPT or commit it to the repository.
+
+In terminal 2, from the helper directory with the MCP virtual environment active:
+
+```bash
 export CONTROL_PLANE_API_KEY='ENTER_LOCALLY'
-tunnel-client init \\
-  --sample sample_mcp_stdio_local \\
-  --profile nims-results \\
-  --tunnel-id 'ENTER_TUNNEL_ID' \\
+tunnel-client init \
+  --sample sample_mcp_stdio_local \
+  --profile nims-results \
+  --tunnel-id 'ENTER_TUNNEL_ID' \
   --mcp-command "/absolute/path/to/NIMS-Chrome/helper/.venv-mcp/bin/python /absolute/path/to/NIMS-Chrome/helper/chatgpt_mcp.py"
 
 tunnel-client doctor --profile nims-results --explain
 tunnel-client run --profile nims-results
-\`\`\`
+```
 
 Keep both the helper and tunnel-client processes running. Do not expose port 8765 to the internet.
 
@@ -91,7 +105,7 @@ Official guide: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
 
 ### 5. Connect ChatGPT
 
-In ChatGPT web, open Plugins, select \`+\`, then **Add custom MCP server**. Choose **Tunnel**, select the tunnel created above, review the tools and permissions, and create the private connection.
+In ChatGPT web, open Plugins, select `+`, then **Add custom MCP server**. Choose **Tunnel**, select the tunnel created above, review the tools and permissions, and create the private connection.
 
 Custom MCP access is plan/workspace dependent. OpenAI currently documents Business and Enterprise/Edu support for custom MCP connections, with Pro supporting read/fetch permissions. Free is not listed as eligible for custom MCP connections. The NIMS connector is read-only, so Pro read/fetch access is sufficient where available. See: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
 
@@ -99,10 +113,11 @@ Custom MCP access is plan/workspace dependent. OpenAI currently documents Busine
 
 | Tool | Function |
 |---|---|
-| \`get_nims_connection_status\` | Checks local helper, dashboard extension heartbeat and NIMS session state |
-| \`fetch_nims_results\` | Fetches the complete available structured result bundle by 15-digit CR |
-| \`get_nims_request_status\` | Collects a pending request after manual NIMS login or a long retrieval |
-| \`fetch_nims_original_report\` | Fetches one report from the returned inventory and releases extracted text only after PDF CR verification |
+| `get_nims_connection_status` | Checks local helper, dashboard extension heartbeat and NIMS session state |
+| `fetch_nims_results` | Fetches the complete available structured result bundle by 15-digit CR |
+| `get_nims_request_status` | Collects a pending request after manual NIMS login or a long retrieval |
+| `fetch_nims_original_report` | Fetches one report from the returned inventory and releases extracted text only after PDF CR verification |
+| `fetch_nims_report_from_link` | Fetches a supplied NIMS PRINTREPORT link plus CR, after host allowlisting and PDF identity verification |
 
 Example prompt:
 
