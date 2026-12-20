@@ -1624,6 +1624,40 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     @Composable
     private fun CrPanel() {
         var localCr by remember(crInput) { mutableStateOf(crInput) }
+        var directLookup by remember(crInput) { mutableStateOf("") }
+        var directReports by remember(crInput) { mutableStateOf<List<SelectedRestPdf.Candidate>?>(null) }
+        var directError by remember(crInput) { mutableStateOf("") }
+        if (directLookup.isNotBlank()) {
+            AlertDialog(
+                onDismissRequest = { directLookup = "" },
+                title = { Text("Select an original NIMS PDF") },
+                text = {
+                    val candidates = directReports
+                    when {
+                        directError.isNotBlank() -> Text(directError)
+                        candidates == null -> Text("Looking up available reports…")
+                        candidates.isEmpty() -> Text("No uniquely selectable reports were returned.")
+                        else -> LazyColumn(Modifier.heightIn(max = 330.dp)) {
+                            item {
+                                Text("The PDF will be checked against the CR and requisition before it opens.")
+                            }
+                            items(candidates, key = { it.requisition }) { item ->
+                                TextButton(onClick = {
+                                    if (SelectedRestPdf.validCr(crInput) && crInput == localCr) {
+                                        startActivity(Intent(this@MainActivity, ReportActivity::class.java)
+                                            .putExtra(ReportActivity.EXTRA_EXPECTED_CR, crInput)
+                                            .putExtra(ReportActivity.EXTRA_REST_REQUISITION, item.requisition))
+                                        directLookup = ""
+                                    }
+                                }) { Text(listOf(item.title, item.date, item.requisition)
+                                    .filter(String::isNotBlank).joinToString(" · ")) }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { directLookup = "" }) { Text("Close") } }
+            )
+        }
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1716,6 +1750,28 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                         }
                     }
                 }
+                TextButton(
+                    enabled = SelectedRestPdf.validCr(localCr) && directLookup.isBlank(),
+                    onClick = {
+                        val requestedCr = localCr
+                        val token = UUID.randomUUID().toString()
+                        directLookup = token
+                        directReports = null
+                        directError = ""
+                        diagnosticsWorker.execute {
+                            val found = runCatching { SelectedRestPdf.catalogue(requestedCr) }
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed || crInput != requestedCr ||
+                                    directLookup != token) return@runOnUiThread
+                                found.onSuccess { directReports = it }.onFailure {
+                                    directError = if (it is AuthenticationRequiredException)
+                                        "NIMS requires sign-in for this route. Use Get results after signing in."
+                                    else "The direct PDF catalogue could not be read."
+                                }
+                            }
+                        }
+                    }
+                ) { Text("Find original PDFs") }
                 val suggested = shelfEntries.filter {
                     localCr.isBlank() || it.cr.startsWith(localCr)
                 }.take(4)
