@@ -52,6 +52,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -224,6 +225,14 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             }
         }
     }
+
+    private fun canShareLabResults(current: ClinicalBundle, request: String): Boolean =
+        request.isNotBlank() && request == activeRequestId &&
+            loadStage == LoadStage.READY && sessionState == SessionState.CONNECTED &&
+            request == patientHeaderRequestId && bundle === current &&
+            apiStage != "encrypted_cache_not_live_verified" &&
+            apiStage != "cached_after_live_failure" &&
+            current.patient.crNo == activeCr && crInput.trim() == activeCr
 
     private fun exportClinicalLabs(current: ClinicalBundle) {
         val source=current.results.filterNot { isMicro(it) }
@@ -3634,6 +3643,52 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         val csvOptions=remember(exportRows) { SelectedResultsCsv.options(exportRows) }
         var showCsv by remember(current.patient.crNo) { mutableStateOf(false) }
         var selectedCsv by remember(current.patient.crNo) { mutableStateOf(setOf<String>()) }
+        val shareRequest = activeRequestId
+        val canShare = canShareLabResults(current, shareRequest)
+        val chatRows = remember(exportRows) { NimsChatHandoff.rows(exportRows) }
+        var showChat by remember(bundle, shareRequest, crInput, canShare, chatRows) {
+            mutableStateOf(false)
+        }
+        if (showChat && canShare) {
+            var question by remember { mutableStateOf("") }
+            val prompt = remember(chatRows, question) { NimsChatHandoff.prompt(chatRows, question) }
+            AlertDialog(
+                onDismissRequest = { showChat = false },
+                title = { Text("Review labs for ChatGPT") },
+                text = {
+                    Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
+                        Text("Only numeric results in this view, up to 40 rows. Review before sending to an approved conversation.")
+                        OutlinedTextField(
+                            value = question,
+                            onValueChange = { question = it.take(500) },
+                            label = { Text("Question (optional)") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(prompt, fontSize = 12.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (canShareLabResults(current, shareRequest)) {
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                setPackage("com.openai.chatgpt")
+                                putExtra(Intent.EXTRA_TEXT, prompt)
+                            }
+                            runCatching { startActivity(intent) }.onSuccess {
+                                showChat = false
+                            }.onFailure {
+                                Toast.makeText(this@MainActivity,
+                                    "ChatGPT did not accept the share.", Toast.LENGTH_SHORT).show()
+                            }
+                        } else showChat = false
+                    }) { Text("Open ChatGPT") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showChat = false }) { Text("Cancel") }
+                }
+            )
+        }
         LazyColumn(state=scroll,modifier=Modifier.fillMaxSize(),
             contentPadding=PaddingValues(start=10.dp,end=17.dp,top=5.dp,bottom=18.dp),
             verticalArrangement=Arrangement.spacedBy(2.dp)) {
@@ -3654,6 +3709,10 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                     }
                     TextButton(onClick={previewCompleteResultsPdf(current)}) {
                         Text("Full PDF",fontSize=11.sp)
+                    }
+                    TextButton(onClick = { showChat = true },
+                        enabled = canShare && chatRows.isNotEmpty()) {
+                        Text("ChatGPT", fontSize = 11.sp)
                     }
                     TextButton(onClick={reconcileMicrobiologyIndex(current)},
                         enabled=!sourceReconcileRunning && current.reports.isNotEmpty()) {
