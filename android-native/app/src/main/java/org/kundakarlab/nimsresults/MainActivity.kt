@@ -61,6 +61,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -144,6 +146,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     private var leftAt = 0L
     private var unlockPromptActive = false
     @Volatile private var activeRequestId = ""
+    private var resultsRequestEpoch by mutableStateOf(0)
     @Volatile private var activeCr = ""
     @Volatile private var pendingPatient = PatientInfo()
     @Volatile private var patientHeaderRequestId = ""
@@ -564,6 +567,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         rememberCrLocally(cr)
         shelfOpen = false
         activeRequestId = "native-" + UUID.randomUUID()
+        resultsRequestEpoch++
         val requestId = activeRequestId
         if (bundle?.patient?.crNo != cr) {
             ReportTitleCache.clear()
@@ -1449,6 +1453,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                                 ResultsTab.MICROBIOLOGY -> MicroScreen(current, scrollByTab.getValue(ResultsTab.MICROBIOLOGY))
                                 ResultsTab.TRENDS -> TrendsScreen(current, scrollByTab.getValue(ResultsTab.TRENDS))
                                 ResultsTab.ALL -> AllResultsScreen(current, scrollByTab.getValue(ResultsTab.ALL))
+                                ResultsTab.PDFS -> PdfFirstScreen(current, scrollByTab.getValue(ResultsTab.PDFS))
                             }
                             DraggableResultsScrollbar(
                                 scrollByTab.getValue(selectedTab),
@@ -1951,8 +1956,11 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                     Text(subtitle, fontSize = 10.sp, maxLines = 1,
                         color = Color(0xFF486581),
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    if (apiStage == "encrypted_cache_not_live_verified") Text(
-                        "CACHED · tap ↻ for live NIMS results",
+                    if (apiStage in setOf("encrypted_cache_not_live_verified", "cached_after_live_failure") ||
+                        lastStructuredFailure != "none") Text(
+                        "Previous results · " + java.text.DateFormat
+                            .getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                            .format(java.util.Date(current.retrievedAt)),
                         fontSize = 10.sp, color = Color(0xFF875B22), maxLines = 1)
                 }
                 val favorite = shelfEntries.firstOrNull { it.cr == current.patient.crNo }
@@ -1971,46 +1979,124 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                 }
                 TextButton(onClick = onToggleTools,
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) {
-                    Text("CR ▾", fontSize = 11.sp)
+                    Text("Change CR", fontSize = 11.sp)
                 }
             }
         }
+    }
+
+    private fun chooseResultsTab(tab: ResultsTab) {
+        selectedTab = tab
+        UiDiagnosticHistory.visit(this@MainActivity, tab.name, bundle)
     }
 
     @Composable
     private fun NativeTabs() {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Prioritize bedside review destinations; preserve all legacy screens.
-            listOf(ResultsTab.OVERVIEW, ResultsTab.ALL, ResultsTab.LABS,
-                ResultsTab.ID, ResultsTab.RECENT,
-                ResultsTab.TRENDS).forEach { tab ->
-                val short = when (tab) {
-                    ResultsTab.OVERVIEW -> "Summary"
-                    ResultsTab.ALL -> "Results"
-                    ResultsTab.LABS -> "Labs"
-                    ResultsTab.MICROBIOLOGY -> "Cultures"
-                    ResultsTab.ID -> "ID focus"
-                    ResultsTab.RECENT -> "7 days"
-                    ResultsTab.TRENDS -> "Trends"
+        var more by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            listOf(ResultsTab.OVERVIEW to "Summary", ResultsTab.LABS to "Labs",
+                ResultsTab.MICROBIOLOGY to "Cultures", ResultsTab.PDFS to "PDFs")
+                .forEach { (tab, label) ->
+                    TextButton(onClick = { chooseResultsTab(tab) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 1.dp)) {
+                        Text(label, maxLines = 1, fontSize = 12.sp,
+                            fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Normal)
+                    }
                 }
-                FilterChip(
-                    selected = selectedTab == tab,
-                    onClick = {
-                        selectedTab = tab
-                        UiDiagnosticHistory.visit(this@MainActivity,tab.name,bundle)
-                    },
-                    label = { Text(short, fontSize = 11.sp) }
-                )
+            Box {
+                TextButton(onClick = { more = true },
+                    contentPadding = PaddingValues(horizontal = 4.dp)) { Text("More", fontSize = 11.sp) }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    listOf(ResultsTab.ALL, ResultsTab.RECENT, ResultsTab.TRENDS, ResultsTab.ID)
+                        .forEach { tab ->
+                            DropdownMenuItem(text = { Text(tabLabel(tab)) }, onClick = {
+                                more = false
+                                chooseResultsTab(tab)
+                            })
+                        }
+                }
+            }
+        }
+        HorizontalDivider()
+    }
+
+    @Composable
+    private fun PdfFirstScreen(current: ClinicalBundle, scroll: LazyListState) {
+        val cr = current.patient.crNo
+        val request = remember(cr, resultsRequestEpoch) { activeRequestId }
+        val catalogue = remember(cr, request) { mutableStateOf<List<SelectedRestPdf.Candidate>?>(null) }
+        var lookupError by remember(cr, request) { mutableStateOf("") }
+        var attempt by remember(cr) { mutableStateOf(0) }
+        var backup by remember(cr) { mutableStateOf(false) }
+        var query by remember(cr) { mutableStateOf("") }
+        // This uses the already bounded, cookie-free, single-report route.
+        // A catalogue match does not permit displaying a document.
+        LaunchedEffect(cr, request, attempt) {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { SelectedRestPdf.catalogue(cr) }
+            }
+            if (bundle?.patient?.crNo == cr && request == activeRequestId) {
+                result.onSuccess { catalogue.value = it }
+                    .onFailure { lookupError = "Original report list could not be loaded." }
+            }
+        }
+        if (backup) {
+            Column(Modifier.fillMaxSize()) {
+                TextButton(onClick = { backup = false }) { Text("Back to REST report list") }
+                Box(Modifier.weight(1f)) {
+                    AllResultsScreen(current, scroll, startInPdfs = true)
+                }
+            }
+            return
+        }
+        val reports = catalogue.value
+        val filtered = remember(reports, query) {
+            reports.orEmpty().filter {
+                query.isBlank() || "${it.title} ${it.date}".contains(query, ignoreCase = true)
+            }
+        }
+        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+            item {
+                TextButton(onClick = { backup = true }) { Text("Portal report index / PDFs") }
+                when {
+                    lookupError.isNotBlank() -> {
+                        Text(lookupError, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { lookupError = ""; attempt++ }) { Text("Retry report list") }
+                    }
+                    reports == null -> Text("Looking up available reports…")
+                    reports.isEmpty() -> Text("No uniquely selectable reports in the REST list.")
+                    else -> Text("Report list · identity checked when each PDF opens", fontSize = 12.sp)
+                }
+                if (!reports.isNullOrEmpty()) {
+                    OutlinedTextField(value = query, onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("Find a report") })
+                }
+                if (!reports.isNullOrEmpty() && filtered.isEmpty()) Text("No matching reports.")
+            }
+            items(filtered, key = { it.requisition }) { report ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(report.title, fontWeight = FontWeight.Medium)
+                        Text(listOf(report.date, report.requisition).filter(String::isNotBlank)
+                            .joinToString(" · "), fontSize = 11.sp)
+                    }
+                    TextButton(onClick = {
+                        if (bundle?.patient?.crNo == cr && activeCr == cr && request == activeRequestId) {
+                            startActivity(Intent(this@MainActivity, ReportActivity::class.java)
+                                .putExtra(ReportActivity.EXTRA_EXPECTED_CR, cr)
+                                .putExtra(ReportActivity.EXTRA_REST_REQUISITION, report.requisition))
+                        }
+                    }) { Text("Open PDF") }
+                }
+                HorizontalDivider()
             }
         }
     }
-
 
     @Composable
     private fun RecentScreen(current: ClinicalBundle, scroll: LazyListState) {
@@ -2913,6 +2999,122 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
 
     @Composable
     private fun LabsScreen(current: ClinicalBundle, scroll: LazyListState) {
+        var matrix by remember(current.patient.crNo) { mutableStateOf(false) }
+        var query by remember(current.patient.crNo) { mutableStateOf("") }
+        var expanded by remember(current.patient.crNo, current.results) { mutableStateOf(-1) }
+        var recentOnly by remember(current.patient.crNo) { mutableStateOf(false) }
+        if (matrix) {
+            Column(Modifier.fillMaxSize()) {
+                TextButton(onClick = { matrix = false }) { Text("Back to compact labs") }
+                Box(Modifier.weight(1f)) { LabMatrixScreen(current, scroll) }
+            }
+            return
+        }
+        val grouped = remember(current.results) {
+            current.results.filterNot { isMicro(it) || ClinicalPresentation.isTechnical(it) }
+                .groupBy { LabPanelMatrix.panel(it) }
+                .toSortedMap()
+                .mapValues { (_, values) -> CompactLabRows.build(values).sortedBy { it.label.lowercase() } }
+        }
+        val shown = remember(grouped, query, recentOnly) {
+            val today = LocalDate.now()
+            grouped.mapValues { (_, rows) -> rows.filter { row ->
+                (!recentOnly || row.latest.any {
+                    RecentReportDates.isLastWeek(CompactLabRows.explicitDate(it), today)
+                }) && (query.isBlank() || row.label.contains(query, ignoreCase = true) ||
+                    row.history.first().test.contains(query, ignoreCase = true))
+            } }.filterValues { it.isNotEmpty() }
+        }
+        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = query, onValueChange = { query = it; expanded = -1 },
+                        modifier = Modifier.weight(1f), singleLine = true,
+                        label = { Text("Find a test") })
+                    TextButton(onClick = { matrix = true }) { Text("By date") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(selected = !recentOnly,
+                        onClick = { recentOnly = false; expanded = -1 }, label = { Text("All dates") })
+                    Spacer(Modifier.width(5.dp))
+                    FilterChip(selected = recentOnly,
+                        onClick = { recentOnly = true; expanded = -1 }, label = { Text("7 days") })
+                }
+                if (shown.isEmpty()) Text("No matching lab results.")
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text("Test", Modifier.weight(1.25f), fontWeight = FontWeight.Bold)
+                    Text("Latest", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Text("Prior", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                }
+            }
+            var index = 0
+            shown.forEach { (panel, rows) ->
+                item {
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Text(panel.label, Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+                rows.forEach { row ->
+                    val slot = index++
+                    item {
+                        val source = row.history.first()
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clickable { expanded = if (expanded == slot) -1 else slot }
+                            .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1.25f).padding(end = 4.dp)) {
+                                Text(LabPanelMatrix.shortLabel(row.label), fontWeight = FontWeight.Medium)
+                                val subtitle = listOf(source.unit, source.specimenType)
+                                    .filter(String::isNotBlank).joinToString(" · ")
+                                if (subtitle.isNotBlank()) Text(subtitle, fontSize = 11.sp)
+                            }
+                            Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                                when {
+                                    row.sourceConflict -> Text("Values differ", fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.error)
+                                    row.latest.size > 1 -> Text("${row.latest.size} results", fontSize = 12.sp)
+                                    row.latest.size == 1 -> CompactLabValue(row.latest.single())
+                                    else -> Text("Date unavailable", fontSize = 12.sp)
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                if (row.prior == null) Text("—") else CompactLabValue(row.prior)
+                            }
+                        }
+                        if (expanded == slot) {
+                            row.history.forEach { sample ->
+                                Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 7.dp)) {
+                                    CompactLabValue(sample)
+                                    if (sample.reportStage.isNotBlank()) Text(sample.reportStage, fontSize = 11.sp)
+                                    val accession = sample.accessionNumber.ifBlank { sample.sampleNumber }
+                                    if (accession.isNotBlank()) Text("Specimen ID: " + accession, fontSize = 11.sp)
+                                }
+                            }
+                            TextButton(onClick = { browseSourceReports(source.test) }) { Text("Review source reports") }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun CompactLabValue(row: LabResult) {
+        Text(ClinicalPresentation.displayValue(row), fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface)
+        val (time, label) = when {
+            row.collectionDateTime.isNotBlank() -> row.collectionDateTime to ""
+            row.reportedDate.isNotBlank() -> row.reportedDate to "Reported "
+            else -> row.date to "Result date "
+        }
+        if (time.isNotBlank()) Text(label + LabPanelMatrix.displayDateTime(time),
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    @Composable
+    private fun LabMatrixScreen(current: ClinicalBundle, scroll: LazyListState) {
         var query by remember(current.patient.crNo) { mutableStateOf("") }
         var kind by remember(current.patient.crNo) { mutableStateOf("Clinical") }
         var period by remember(current.patient.crNo) { mutableStateOf("All") }
@@ -4445,8 +4647,11 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     }
 
     @Composable
-    private fun AllResultsScreen(current: ClinicalBundle, scroll: LazyListState) {
-        var subview by remember(current.patient.crNo) { mutableStateOf("Investigations") }
+    private fun AllResultsScreen(current: ClinicalBundle, scroll: LazyListState,
+        startInPdfs: Boolean = false) {
+        var subview by remember(current.patient.crNo, startInPdfs) {
+            mutableStateOf(if (startInPdfs) "Report index / PDFs" else "Investigations")
+        }
         var expandedEnquiryRows by remember(current.patient.crNo) {
             mutableStateOf(setOf<Int>())
         }
@@ -5299,6 +5504,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         ResultsTab.MICROBIOLOGY -> "Microbiology"
         ResultsTab.TRENDS -> "Trends"
         ResultsTab.ALL -> "All results"
+        ResultsTab.PDFS -> "PDFs"
     }
 
     private fun isMicro(row: LabResult): Boolean {
