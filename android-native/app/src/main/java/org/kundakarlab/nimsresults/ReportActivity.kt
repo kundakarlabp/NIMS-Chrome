@@ -68,6 +68,7 @@ class ReportActivity : Activity() {
     }
     private var sourceUrl = ""
     private var expectedCr = ""
+    private var selectedRestReq = ""
     private lateinit var readTextButton: Button
     private lateinit var tableButton: Button
     private var cachedExtractedText = ""
@@ -88,7 +89,11 @@ class ReportActivity : Activity() {
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         sourceUrl = url
         expectedCr = intent.getStringExtra(EXTRA_EXPECTED_CR).orEmpty()
-        if (ReportPayloadParser.safeReportUrl(url).isBlank()) {
+        selectedRestReq = intent.getStringExtra(EXTRA_REST_REQUISITION).orEmpty()
+        val validSource = if (selectedRestReq.isNotBlank()) {
+            url.isBlank() && SelectedRestPdf.validCr(expectedCr) && SelectedRestPdf.validReq(selectedRestReq)
+        } else ReportPayloadParser.safeReportUrl(url).isNotBlank()
+        if (!validSource) {
             finish()
             return
         }
@@ -249,12 +254,33 @@ class ReportActivity : Activity() {
         root.addView(nav)
 
         setContentView(root)
-        download(url)
+        if (selectedRestReq.isBlank()) download(url) else downloadSelectedRestPdf()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("current_pdf_page", pageIndex)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun downloadSelectedRestPdf() {
+        executor.execute {
+            try {
+                val bytes = SelectedRestPdf.fetch(expectedCr, selectedRestReq)
+                if (closing) return@execute
+                val file = File.createTempFile("nims-report-", ".pdf", cacheDir)
+                tempFile = file
+                file.writeBytes(bytes)
+                if (!closing) openOnWorker(file)
+            } catch (_: Exception) {
+                tempFile?.delete()
+                runOnUiThread {
+                    if (!closing) {
+                        progress.visibility = View.GONE
+                        status.text = "Direct PDF unavailable. Use the signed-in report viewer if needed."
+                    }
+                }
+            }
+        }
     }
 
     private fun download(url: String) {
@@ -387,14 +413,20 @@ class ReportActivity : Activity() {
                 val (pages, aligned) = runCatching {
                     PDFBoxResourceLoader.init(applicationContext)
                     PDDocument.load(file, MemoryUsageSetting.setupMixed(4L * 1024 * 1024)).use { doc ->
+                        if (selectedRestReq.isNotBlank()) require(doc.numberOfPages in 1..32)
                         val parsed = (1..doc.numberOfPages).map { page ->
                             PDFTextStripper().apply {
                                 startPage = page
                                 endPage = page
                                 sortByPosition = true
-                            }.getText(doc).take(40000)
+                            }.getText(doc).let { text ->
+                                if (selectedRestReq.isNotBlank()) {
+                                    require(text.length <= 40000)
+                                    text
+                                } else text.take(40000)
+                            }
                         }
-                        val table = if (parsed.any {
+                        val table = if (selectedRestReq.isBlank() && parsed.any {
                             it.contains("Nature Of",true) ||
                             it.contains("Coombs",true) ||
                             it.contains("URINE EXAMINATION",true)
@@ -402,6 +434,17 @@ class ReportActivity : Activity() {
                         parsed to table
                     }
                 }.getOrNull() ?: (emptyList<String>() to "")
+                if (selectedRestReq.isNotBlank() &&
+                    !SelectedRestPdf.verifiedIdentity(pages, expectedCr, selectedRestReq)) {
+                    file.delete()
+                    runOnUiThread {
+                        if (!closing) {
+                            status.text = "The PDF did not confirm the selected CR and requisition."
+                            progress.visibility = View.GONE
+                        }
+                    }
+                    return
+                }
                 if (pages.all { it.isBlank() }) DiagnosticEvents.record("PDF_TEXT_MISSING")
                 val crs = PdfSourceEvidence.patientCrs(pages)
                 if (expectedCr.isNotBlank() && crs.any { it != expectedCr }) {
@@ -417,7 +460,7 @@ class ReportActivity : Activity() {
                     }
                     return
                 }
-                if (pages.any { it.isNotBlank() }) {
+                if (selectedRestReq.isBlank() && pages.any { it.isNotBlank() }) {
                     // One bounded PDF source cache is enough for navigation.
                     // Avoid retaining a second 160k-char copy in this Activity.
                     ReportTitleCache.learnPages(sourceUrl, pages, expectedCr,
@@ -717,6 +760,7 @@ class ReportActivity : Activity() {
     companion object {
         const val EXTRA_URL = "report_url"
         const val EXTRA_EXPECTED_CR = "expected_patient_cr"
+        const val EXTRA_REST_REQUISITION = "selected_rest_requisition"
         private const val REQUEST_SAVE_PDF = 231
         private const val MAX_PDF_BYTES = 20L * 1024 * 1024
         private const val MAX_CACHE_FILES = 16
