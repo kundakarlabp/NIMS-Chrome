@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 /** User-selected original PDFs. This client never uses WebView cookies. */
 internal object SelectedRestPdf {
     data class Candidate(val requisition: String, val title: String, val date: String)
+    data class Catalogue(val candidates: List<Candidate>, val payload: Any)
     private val crPattern = Regex("""[0-9]{15}""")
     private val reqPattern = Regex("""[A-Za-z0-9][A-Za-z0-9._/-]{0,127}""")
     private val reqLabel = Regex(
@@ -29,20 +30,31 @@ internal object SelectedRestPdf {
             .callTimeout(40, TimeUnit.SECONDS).build()
     }
 
+    private val catalogueClient by lazy {
+        client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+    }
+
     fun validCr(cr: String) = crPattern.matches(cr)
     fun validReq(req: String) = reqPattern.matches(req) && ".." !in req
 
     private fun canonical(key: String) =
         key.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
 
-    fun catalogue(cr: String): List<Candidate> {
+    fun catalogue(cr: String, registerCall: (okhttp3.Call) -> Unit = {}): Catalogue {
         require(validCr(cr))
-        val json = get(NimsUrls.REPORT_LIST_API, cr, null, 1024 * 1024)
+        val json = get(NimsUrls.REPORT_LIST_API, cr, null, 1024 * 1024, registerCall)
+        return parseCatalogue(json, cr)
+    }
+
+    internal fun parseCatalogue(json: String, cr: String): Catalogue {
+        require(validCr(cr))
         val payload = if (json.trimStart().startsWith("[")) JSONArray(json) else JSONObject(json)
         // A catalogue without an echoed CR is only a candidate list, never verified clinical data.
         fun assertCr(obj: JSONObject) {
-            require(obj.keys().asSequence().filter { canonical(it) in crKeys }
-                .all { obj.opt(it)?.toString() == cr }) { "Conflicting catalogue patient identity" }
+            if (!obj.keys().asSequence().filter { canonical(it) in crKeys }
+                    .all { obj.opt(it)?.toString() == cr }) {
+                throw IdentityMismatchException("Conflicting catalogue patient identity")
+            }
         }
         if (payload is JSONObject) {
             assertCr(payload)
@@ -66,7 +78,7 @@ internal object SelectedRestPdf {
             Candidate(req, field("testname").ifBlank { "Investigation" }, field("reportdate"))
         }
         val multiplicity = candidates.groupingBy { it.requisition }.eachCount()
-        return candidates.filter { multiplicity[it.requisition] == 1 }
+        return Catalogue(candidates.filter { multiplicity[it.requisition] == 1 }, payload)
     }
 
     fun fetch(cr: String, req: String): ByteArray {
@@ -112,14 +124,16 @@ internal object SelectedRestPdf {
             pages.flatMap { page -> reqLabel.findAll(page).map { it.groupValues[1] }.toList() }
                 .toSet() == setOf(req)
 
-    private fun get(endpoint: String, cr: String, req: String?, max: Int): String {
+    private fun get(endpoint: String, cr: String, req: String?, max: Int,
+        registerCall: (okhttp3.Call) -> Unit = {}): String {
         val url = endpoint.toHttpUrl().newBuilder()
             .addQueryParameter("crNo", cr)
             .addQueryParameter("hosCode", NimsUrls.HOSPITAL_CODE)
             .apply { if (req != null) addQueryParameter("reqDNo", req) }
             .build()
-        client.newCall(Request.Builder().url(url).header("Accept", "application/json").build())
-            .execute().use { response ->
+        val call = (if (req == null) catalogueClient else client).newCall(Request.Builder().url(url).header("Accept", "application/json").build())
+        registerCall(call)
+        call.execute().use { response ->
                 if (response.code == 401 || response.code == 403) {
                     throw AuthenticationRequiredException()
                 }

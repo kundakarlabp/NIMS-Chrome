@@ -39,4 +39,30 @@ class CompactLabRowsTest {
         assertNull(CompactLabRows.build(listOf(older, newer)).single().prior)
         assertEquals(2, CompactLabRows.build(listOf(older.copy(unit = "mg/dL"), newer)).size)
     }
+
+    @Test fun aSeparateSameDaySampleCannotHideAConflict() {
+        val first = value("A", "2026-12-20")
+        val other = first.copy(id = "other", valueText = "4.8", numericValue = 4.8)
+        val separate = value("B", "2026-12-20")
+        val item = CompactLabRows.build(listOf(first, separate, other)).single()
+        assertTrue(item.sourceConflict)
+        assertEquals(3, item.latest.size)
+        assertEquals(1, item.byCollectionDay.size)
+    }
+
+    @Test fun exactCopiesCollapseButSeparateStagesAndUnknownSpecimensDoNot() {
+        val first = value("A", "2026-12-20")
+        val duplicate = first.copy(id = "duplicate")
+        val corrected = first.copy(reportStage = "Corrected", valueText = "4.5")
+        val unknown = first.copy(accessionNumber = "", specimenType = "")
+        assertEquals(2, CompactLabRows.build(listOf(first, duplicate, corrected)).single().latest.size)
+        assertEquals(2, CompactLabRows.build(listOf(unknown, unknown.copy(id = "unknown-copy"))).single().latest.size)
+    }
+
+    @Test fun reportedDateDoesNotBecomeACollectionDate() {
+        val item = value("A", "2026-12-20").copy(collectionDateTime = "", reportedDate = "2026-12-20")
+        val group = CompactLabRows.build(listOf(item)).single()
+        assertEquals(listOf(item), group.latest)
+        assertTrue(group.byCollectionDay.isEmpty())
+    }
 }
