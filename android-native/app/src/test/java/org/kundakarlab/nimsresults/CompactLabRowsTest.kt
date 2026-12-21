@@ -10,6 +10,30 @@ class CompactLabRowsTest {
             collectionDateTime = "$day 08:00", specimenType = "Serum",
             accessionNumber = id, reportStage = "Final")
 
+    @Test fun comparisonAllowsFourSevenOrAllDistinctDates() {
+        val newest = java.time.LocalDate.of(2026, 12, 21)
+        val days = (0L..9L).map { newest.minusDays(it * 3) }
+        val four = CompactLabRows.dateWindow(days, CompactLabRows.DateRange.FOUR, 1)
+        assertEquals(days.take(4), four.days)
+        assertEquals(0, four.page)
+        assertEquals(4, four.total)
+        val seven = CompactLabRows.dateWindow(days, CompactLabRows.DateRange.SEVEN, 1)
+        assertEquals(days.subList(4, 7), seven.days)
+        assertEquals(7, seven.total)
+        val all = CompactLabRows.dateWindow(days, CompactLabRows.DateRange.ALL, 2)
+        assertEquals(days.drop(8), all.days)
+        assertEquals(10, all.total)
+    }
+
+    @Test fun comparisonClampsPageWhenSearchShrinksHistoryOrNoDatesExist() {
+        val day = java.time.LocalDate.of(2026, 12, 21)
+        val window = CompactLabRows.dateWindow(listOf(day), CompactLabRows.DateRange.ALL, 8)
+        assertEquals(0, window.page)
+        assertEquals(0, window.start)
+        assertEquals(listOf(day), window.days)
+        assertTrue(CompactLabRows.dateWindow(emptyList(), CompactLabRows.DateRange.ALL, 8).days.isEmpty())
+    }
+
     @Test fun comparesOneUnambiguousPreviousSample() {
         val older = value("A", "2026-12-19")
         val newer = value("B", "2026-12-20")

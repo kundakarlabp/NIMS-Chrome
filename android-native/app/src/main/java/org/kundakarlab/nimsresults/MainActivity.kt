@@ -3016,7 +3016,8 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
 
     @Composable
     private fun LabsScreen(current: ClinicalBundle, scroll: LazyListState) {
-        var view by remember(current.patient.crNo) { mutableStateOf("List") }
+        var view by remember(current.patient.crNo) { mutableStateOf("Compare") }
+        var dateRange by remember(current.patient.crNo) { mutableStateOf(CompactLabRows.DateRange.FOUR) }
         var datePage by remember(current.patient.crNo) { mutableStateOf(0) }
         var query by remember(current.patient.crNo) { mutableStateOf("") }
         var expanded by remember(current.patient.crNo, current.results) { mutableStateOf(-1) }
@@ -3038,39 +3039,29 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                     }.thenBy { it.label.lowercase(java.util.Locale.ROOT) })
                 }
         }
-        val shown = remember(grouped, query, recentOnly) {
+        val listRecentOnly = view == "List" && recentOnly
+        val shown = remember(grouped, query, listRecentOnly) {
             val today = LocalDate.now()
             grouped.mapValues { (_, rows) -> rows.filter { row ->
-                (!recentOnly || row.latest.any {
+                (!listRecentOnly || row.latest.any {
                     RecentReportDates.isLastWeek(CompactLabRows.explicitDate(it), today)
                 }) && (query.isBlank() || row.label.contains(query, ignoreCase = true) ||
                     row.history.first().test.contains(query, ignoreCase = true))
             } }.filterValues { it.isNotEmpty() }
         }
-        val comparisonDates = remember(shown, recentOnly) {
-            val today = LocalDate.now()
-            shown.values.flatten().flatMap { row ->
-                row.byCollectionDay.keys
-            }.distinct().filter { !recentOnly || RecentReportDates.isLastWeek(it, today) }
-                .sortedDescending()
+        val comparisonDates = remember(shown) {
+            shown.values.flatten().flatMap { it.byCollectionDay.keys }.distinct().sortedDescending()
         }
-        val safePage = datePage.coerceIn(0, ((comparisonDates.size - 1).coerceAtLeast(0)) / 3)
-        val datesOnPage = comparisonDates.drop(safePage * 3).take(3)
+        val dateWindow = CompactLabRows.dateWindow(comparisonDates, dateRange, datePage)
+        val datesOnPage = dateWindow.days
         LazyColumn(state = scroll, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = query, onValueChange = { query = it; expanded = -1 },
+                    OutlinedTextField(value = query, onValueChange = { query = it; expanded = -1; datePage = 0 },
                         modifier = Modifier.weight(1f), singleLine = true,
                         label = { Text("Find a test") })
                     TextButton(onClick = { view = "Details" }) { Text("Details") }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(selected = !recentOnly,
-                        onClick = { recentOnly = false; expanded = -1 }, label = { Text("All dates") })
-                    Spacer(Modifier.width(5.dp))
-                    FilterChip(selected = recentOnly,
-                        onClick = { recentOnly = true; expanded = -1 }, label = { Text("7 days") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("List", "Compare").forEach { mode ->
@@ -3078,23 +3069,42 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                             onClick = { view = mode; expanded = -1 }, label = { Text(mode) })
                     }
                 }
+                if (view == "List") Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FilterChip(selected = !recentOnly,
+                        onClick = { recentOnly = false; expanded = -1 }, label = { Text("All dates") })
+                    FilterChip(selected = recentOnly,
+                        onClick = { recentOnly = true; expanded = -1 }, label = { Text("Last week") })
+                }
                 if (shown.isEmpty()) Text("No matching lab results.")
                 if (view == "Compare") {
-                    Text("Collection dates only · expand a test for all source values", fontSize = 11.sp)
-                    if (datesOnPage.isEmpty()) Text("No explicit collection dates in this view.")
-                    if (comparisonDates.size > 3) Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = safePage > 0, onClick = { datePage = safePage - 1 }) {
-                            Text("Newer")
+                    Text("Compare by collection date", fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        CompactLabRows.DateRange.entries.forEach { range ->
+                            FilterChip(selected = dateRange == range,
+                                onClick = { dateRange = range; datePage = 0; expanded = -1 },
+                                label = { Text(range.label) })
                         }
-                        TextButton(enabled = (safePage + 1) * 3 < comparisonDates.size,
-                            onClick = { datePage = safePage + 1 }) { Text("Older") }
+                    }
+                    if (datesOnPage.isEmpty()) {
+                        Text("Collection dates unavailable. Open List to see reported results.", fontSize = 12.sp)
+                    } else if (dateWindow.total > CompactLabRows.COMPARISON_PAGE_SIZE) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(enabled = dateWindow.page > 0,
+                                onClick = { datePage = dateWindow.page - 1 }) { Text("Newer") }
+                            Text("${dateWindow.start + 1}–${dateWindow.start + datesOnPage.size} of ${dateWindow.total}",
+                                fontSize = 11.sp)
+                            TextButton(enabled = dateWindow.start + datesOnPage.size < dateWindow.total,
+                                onClick = { datePage = dateWindow.page + 1 }) { Text("Older") }
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Text("Test", Modifier.weight(1.25f), fontWeight = FontWeight.Bold)
                     if (view == "Compare") {
                         datesOnPage.forEach { date ->
-                            Text(LabPanelMatrix.displayDate(date.toString()), Modifier.weight(1f),
+                            val dayMonth = date.format(java.time.format.DateTimeFormatter.ofPattern(
+                                "dd MMM", java.util.Locale.ENGLISH))
+                            Text("$dayMonth\n${date.year}", Modifier.weight(1f),
                                 fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     } else {

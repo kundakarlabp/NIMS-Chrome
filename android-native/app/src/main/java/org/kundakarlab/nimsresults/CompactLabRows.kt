@@ -5,6 +5,23 @@ import java.util.Locale
 
 /** Read-only projection. Same-day observations remain visible individually. */
 internal object CompactLabRows {
+    const val COMPARISON_PAGE_SIZE = 4
+
+    enum class DateRange(val label: String, val maximum: Int?) {
+        FOUR("4 dates", 4), SEVEN("7 dates", 7), ALL("All dates", null)
+    }
+
+    data class DateWindow(val days: List<LocalDate>, val page: Int, val start: Int, val total: Int)
+
+    /** The limit counts distinct collection dates, never a rolling calendar interval. */
+    fun dateWindow(newestFirst: List<LocalDate>, range: DateRange, requestedPage: Int): DateWindow {
+        val total = minOf(newestFirst.size, range.maximum ?: newestFirst.size)
+        val page = requestedPage.coerceIn(0, (total - 1).coerceAtLeast(0) / COMPARISON_PAGE_SIZE)
+        val start = page * COMPARISON_PAGE_SIZE
+        return DateWindow(newestFirst.subList(start, minOf(total, start + COMPARISON_PAGE_SIZE)),
+            page, start, total)
+    }
+
     data class Row(val label: String, val latest: List<LabResult>, val prior: LabResult?,
         val history: List<LabResult>) {
         val byCollectionDay = history.mapNotNull { sample ->
