@@ -107,7 +107,9 @@ Official guide: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
 
 In ChatGPT web, open Plugins, select `+`, then **Add custom MCP server**. Choose **Tunnel**, select the tunnel created above, review the tools and permissions, and create the private connection.
 
-Custom MCP access is plan/workspace dependent. OpenAI currently documents Business and Enterprise/Edu support for custom MCP connections, with Pro supporting read/fetch permissions. Free is not listed as eligible for custom MCP connections. The NIMS connector is read-only, so Pro read/fetch access is sufficient where available. See: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+Custom MCP access is plan/workspace dependent. As checked on 14 December 2026, OpenAI's Help Center documents custom MCP server connections on ChatGPT web for Business and Enterprise/Edu, subject to workspace permissions. Do not assume Free, Plus, or Pro can create this connection. Check that **Add custom MCP server** is actually available in the intended account/workspace before creating a tunnel or changing subscriptions. See: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+
+A local Codex MCP configuration or the Responses API through a private tunnel may support development/testing where authorized, but neither installs a tool into ordinary ChatGPT web/mobile conversations. Do not create a public endpoint or another clinical database to work around account eligibility.
 
 ## Available ChatGPT tools
 
@@ -143,6 +145,26 @@ For a report link copied from NIMS:
 - OCR is not performed. Scanned PDFs may remain unverified.
 - Jobs and report bytes are held in memory only, with a ten-minute expiry. The MCP client must remain local.
 - ChatGPT receives the patient data requested by the clinician. Use only with institutional authorization and in accordance with applicable patient-data and AI-use policies.
+
+## Activation acceptance gates
+
+Complete these in order using an institutionally approved test record, not an arbitrary production CR. Record pass/fail and a redacted error category only; do not copy CRs, report URLs, PDFs, cookies, credentials or result values into GitHub or operational logs.
+
+| Gate | Required evidence | Stop condition |
+|---|---|---|
+| Account | Intended ChatGPT web workspace permits Add custom MCP server; institution authorizes patient-data processing | Missing workspace or institutional permission |
+| Local runtime | Helper `/health` succeeds on loopback; extension 0.6.11 or a validated successor is installed; dashboard tab open; helper mode Local | Helper unreachable or connector absent |
+| Tunnel | `tunnel-client doctor --profile nims-results --explain` succeeds; local admin UI confirms readiness and polling; tunnel associated with intended workspace | Tunnel permissions or readiness failure |
+| MCP | ChatGPT discovers the five expected tools; `get_nims_connection_status` returns without requesting patient data | Tool discovery or connection failure |
+| NIMS session | Clinician authenticates manually; session state is verified | Login or CAPTCHA pending |
+| Structured retrieval | Approved test CR matches independently verified patient identity; compare values, units, flags, timestamps and specimen/accession identifiers against NIMS | Any patient mismatch, missing critical value or unsupported field mapping |
+| Original report | Retrieve a verified report ID from the same result job; compare PDF text against structured results and source identifiers | Missing/mismatched CR, inaccessible report, ambiguous specimen or scanned PDF without readable identity |
+| Dashboard | Verify event receipt **and actual persistence** in the authorized consultation record; reload and check the record; repeat retrieval and check for duplicate or wrong-patient entries | Event forwarding alone, missing persistence or duplicate/misassigned data |
+| Recovery | Expired authentication resumes only after manual login; wrong or unreadable CR is withheld; disconnected helper/tunnel fails without leaking data | Silent failure or identity bypass |
+
+The MCP tools do not write to NIMS. However, structured result retrieval forwards the existing dashboard event; the receiving dashboard may update clinical records. Treat this as a potential downstream write and verify its behavior and authorization before routine use. Existing dashboard source is outside this repository. Do not infer persistence from delivery of the event.
+
+The local tunnel is a private transport, not a guarantee of zero retention in ChatGPT. Institutionally approved account/workspace, access controls, audit and patient-data handling remain mandatory. Until all gates pass, classify the deployment as software-validated but clinically unverified.
 
 ## Validation
 
