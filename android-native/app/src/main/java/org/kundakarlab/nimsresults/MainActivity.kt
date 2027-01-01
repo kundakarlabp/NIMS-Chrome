@@ -138,7 +138,18 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     private var reportCategoryPrefill by mutableStateOf("All")
     private var reportTitleEpoch by mutableStateOf(0)
     private var microFilter by mutableStateOf("All")
-    private var crInput by mutableStateOf("")
+    private val loginContinuation = LoginContinuation()
+    private var selectedCr by mutableStateOf<String?>(null)
+    private var inputValue by mutableStateOf("")
+    private var crInput: String
+        get() = inputValue
+        set(value) {
+            if (inputValue != value && loginContinuation.pending) {
+                loginContinuation.clear()
+                if (loadStage == LoadStage.CHECKING_SESSION) loadStage = LoadStage.IDLE
+            }
+            inputValue = value
+        }
     private var appLockEnabled by mutableStateOf(false)
     private var appUnlocked by mutableStateOf(true)
     private var leftAt = 0L
@@ -148,7 +159,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     @Volatile private var pendingPatient = PatientInfo()
     @Volatile private var patientHeaderRequestId = ""
     @Volatile private var selectedBulkCounts: List<Int>? = null
-    private var pendingCrAfterLogin = ""
+    private var resumedRequest = ""
     private var verifiedRestReports: List<ReportRef> = emptyList()
     @Volatile private var accumulatedBulk: ClinicalBundle? = null
     @Volatile private var bulkBatchCount = 0
@@ -337,6 +348,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             return@registerForActivityResult
         }
         if (result.resultCode != RESULT_OK) {
+            loginContinuation.clear()
             if (loadStage == LoadStage.CHECKING_SESSION) loadStage = LoadStage.IDLE
             statusText = "Login was not completed."
             return@registerForActivityResult
@@ -344,23 +356,20 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         sessionState = SessionState.CHECKING
         loadStage = LoadStage.CHECKING_SESSION
         statusText = "Verifying the saved NIMS session…"
+        val verification = loginContinuation.beginCheck()
         engine.reloadSession()
         engine.checkSession { state ->
             runOnUiThread {
-                if (state == SessionState.CONNECTED) {
-                    val cr = pendingCrAfterLogin
-                    pendingCrAfterLogin = ""
-                    if (cr.matches(Regex("""\d{15}"""))) {
-                        crInput = cr
-                        requestFetch()
-                    }
-                    else {
-                        loadStage = LoadStage.IDLE
-                        statusText = "NIMS connected."
-                    }
+                if (isFinishing || isDestroyed || !loginContinuation.current(verification)) return@runOnUiThread
+                val connected = state == SessionState.CONNECTED
+                val resume = loginContinuation.consume(verification, connected, activeRequestId, activeCr, crInput)
+                loadStage = LoadStage.IDLE
+                if (resume && appUnlocked) {
+                    sessionState = SessionState.CONNECTED
+                    requestFetch(afterLogin = true)
                 } else {
-                    loadStage = LoadStage.IDLE
-                    statusText = "NIMS login could not be verified."
+                    statusText = if (connected) "NIMS connected. Select Get results to start a lookup."
+                        else "NIMS login could not be verified."
                 }
             }
         }
@@ -368,6 +377,24 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // External selections only prefill a review dialog. Never read a patient on intent delivery.
+        val fromSelection = intent?.action == Intent.ACTION_PROCESS_TEXT
+        if (fromSelection) {
+            val value = runCatching {
+                if (intent.type == "text/plain" && intent.data == null && intent.clipData == null &&
+                    !intent.hasExtra(Intent.EXTRA_STREAM))
+                    LoginContinuation.exactCr(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))
+                else null
+            }.getOrNull()
+            setIntent(Intent())
+            setResult(RESULT_CANCELED)
+            if (value == null || savedInstanceState != null) {
+                Toast.makeText(this, "Select only one 15-digit CR.", Toast.LENGTH_SHORT).show()
+                finish()
+                return
+            }
+            selectedCr = value
+        }
         CrashTrace.install(this)
         ProcessHealth.onLaunch(this)
         vault = SessionVault(this)
@@ -393,7 +420,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             )
         )
         // Restore encrypted results without network access; visibly mark as cached.
-        worker.execute {
+        if (!fromSelection) worker.execute {
             val previous = snapshotCache.load()
             if (previous != null) runOnUiThread {
                 if (bundle == null && activeRequestId.isBlank()) {
@@ -553,7 +580,8 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             .putExtra(EnquiryReviewActivity.EXTRA_EXPECTED_CR, cr))
     }
 
-    private fun requestFetch() {
+    private fun requestFetch(afterLogin: Boolean = false) {
+        loginContinuation.clear()
         val cr = crInput.filter(Char::isDigit)
         if (!cr.matches(Regex("""\d{15}"""))) {
             statusText = "Enter the 15-digit NIMS CR number."
@@ -564,6 +592,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         rememberCrLocally(cr)
         shelfOpen = false
         activeRequestId = "native-" + UUID.randomUUID()
+        resumedRequest = if (afterLogin) activeRequestId else ""
         val requestId = activeRequestId
         if (bundle?.patient?.crNo != cr) {
             ReportTitleCache.clear()
@@ -601,7 +630,11 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                         "Check Wi-Fi/mobile data or NIMS server DNS. Saved results stay available."
                 } else {
                     loadStage = LoadStage.IDLE
-                    pendingCrAfterLogin = cr
+                    if (crInput != cr || requestId == resumedRequest) {
+                        statusText = "Check the CR and NIMS session before retrying Get results."
+                        return@runOnUiThread
+                    }
+                    loginContinuation.arm(requestId, cr, crInput)
                     statusText = "NIMS login required for structured results."
                     openLogin()
                 }
@@ -669,11 +702,13 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     }
 
     private fun openLogin(manageSession: Boolean = false) {
+        if (manageSession) loginContinuation.clear()
         loginLauncher.launch(Intent(this, LoginActivity::class.java)
             .putExtra(LoginActivity.EXTRA_MANAGE_SESSION, manageSession))
     }
 
     private fun logout() {
+        loginContinuation.clear()
         cancelTimeout()
         vault.clear()
         snapshotCache.clear()
@@ -707,6 +742,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     override fun onRendererGone(didCrash: Boolean) {
         handler.post {
             cancelTimeout()
+            loginContinuation.clear()
             activeRequestId = ""
             patientHeaderRequestId = ""
             selectedBulkCounts = null
@@ -999,7 +1035,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         cancelTimeout()
         runOnUiThread {
             if(requestId.isNotBlank() && requestId!=activeRequestId)return@runOnUiThread
-            val authLike = Regex("(?i)auth|login|session").containsMatchIn(message)
+            val authLike = LoginContinuation.loginRequired(message)
             val panelTimeout=message.contains("requested CR results did not load",true)
             lastStructuredFailure=when {
                 panelTimeout -> "cr_panel_timeout"
@@ -1014,6 +1050,10 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                 authLike -> "AUTH_REQUIRED"
                 else -> "STRUCTURED_FAILURE"
             })
+            if (authLike && activeRequestId.isNotBlank() && requestId == activeRequestId) {
+                sessionState = SessionState.LOGIN_REQUIRED
+                loginContinuation.arm(requestId, activeCr, crInput)
+            }
             if(bundle?.patient?.crNo==activeCr &&
                 bundle?.results?.isNotEmpty()==true) {
                 loadStage=LoadStage.READY
@@ -1026,14 +1066,12 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                     " accepted batch(es) remain available."
                 if(authLike) {
                     sessionState=SessionState.LOGIN_REQUIRED
-                    pendingCrAfterLogin=activeCr
                 }
                 statusText=historyStatus
                 return@runOnUiThread
             }
             if(verifiedRestReports.isNotEmpty()) {
                 loadStage=LoadStage.READY
-                if(authLike)pendingCrAfterLogin=activeCr
                 statusText=if(authLike)
                     "REST catalogue available; log in for structured laboratory results."
                 else "REST catalogue only; NIMS clinical results could not be retrieved. Retry Get results."
@@ -1041,8 +1079,12 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             }
             if(authLike) {
                 sessionState=SessionState.LOGIN_REQUIRED
-                pendingCrAfterLogin=activeCr
                 loadStage=LoadStage.IDLE
+                if (requestId.isBlank() || !loginContinuation.pending || requestId == resumedRequest) {
+                    loginContinuation.clear()
+                    statusText="Session unavailable. Check NIMS login and retry Get results."
+                    return@runOnUiThread
+                }
                 statusText="NIMS session needs login. Complete CAPTCHA once; this CR will resume."
                 openLogin()
             } else {
@@ -1069,7 +1111,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             appendLine("app.loadStage=$loadStage")
             appendLine("app.crInputLength=${crInput.length}")
             appendLine("app.activeCrPresent=${activeCr.isNotBlank()}")
-            appendLine("app.pendingCrAfterLogin=${pendingCrAfterLogin.isNotBlank()}")
+            appendLine("app.pendingCrAfterLogin=${loginContinuation.pending}")
             appendLine("app.hasBundle=${current != null}")
             appendLine("app.resultCount=${current?.results?.size ?: 0}")
             appendLine("app.reportCount=${current?.reports?.size ?: 0}")
@@ -1382,6 +1424,21 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             ResultsTab.entries.associateWith { LazyListState() }
         }
         MaterialTheme(colorScheme = colors) {
+            selectedCr?.let { candidate ->
+                AlertDialog(
+                    onDismissRequest = { finish() },
+                    title = { Text("Review selected CR") },
+                    text = { Text("Retrieve NIMS results for $candidate?") },
+                    confirmButton = { TextButton(onClick = {
+                        if (selectedCr == candidate && appUnlocked) {
+                            selectedCr = null
+                            crInput = candidate
+                            requestFetch()
+                        }
+                    }) { Text("Get results") } },
+                    dismissButton = { TextButton(onClick = { finish() }) { Text("Cancel") } }
+                )
+            }
             Scaffold(
                 topBar = { AppHeader() },
                 containerColor = MaterialTheme.colorScheme.surface
@@ -5265,6 +5322,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     }
 
     override fun onDestroy() {
+        loginContinuation.clear()
         cancelTimeout()
         handler.removeCallbacksAndMessages(null)
         worker.shutdownNow()
@@ -5272,7 +5330,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         diagnosticsWorker.shutdownNow()
         pdfEvidenceWorker.shutdownNow()
         pdfIndexSelection = ""
-        engine.destroy()
+        if (::engine.isInitialized) engine.destroy()
         super.onDestroy()
     }
 }
