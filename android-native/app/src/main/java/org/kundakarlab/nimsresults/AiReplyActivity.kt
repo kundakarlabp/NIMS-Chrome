@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -13,7 +12,6 @@ import android.widget.Toast
 class AiReplyActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val incoming = runCatching { readPlainText(intent) }.getOrNull()
         val review = incoming?.let(AiHandoffBroker::preview)
         if (incoming == null || review == null) {
@@ -39,7 +37,7 @@ class AiReplyActivity : Activity() {
             setPadding(padding, padding, padding, padding)
             this.text = previewText
         }
-        val dialog = AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
             .setTitle("Review unverified AI text")
             .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Keep for this session") { _, _ ->
@@ -57,7 +55,6 @@ class AiReplyActivity : Activity() {
                 finish()
             }
             .show()
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun readPlainText(source: Intent?): String? {
