@@ -139,11 +139,17 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     private var reportTitleEpoch by mutableStateOf(0)
     private var microFilter by mutableStateOf("All")
     private val loginContinuation = LoginContinuation()
+    // AI text is a separate, unverified, session-only view. Never a hospital result.
+    private var aiSummary by mutableStateOf<Pair<String, String>?>(null)
     private var selectedCr by mutableStateOf<String?>(null)
     private var inputValue by mutableStateOf("")
     private var crInput: String
         get() = inputValue
         set(value) {
+            if (inputValue != value) {
+                AiHandoffBroker.cancel(this)
+                aiSummary = null
+            }
             if (inputValue != value && loginContinuation.pending) {
                 loginContinuation.clear()
                 if (loadStage == LoadStage.CHECKING_SESSION) loadStage = LoadStage.IDLE
@@ -235,6 +241,20 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                 }
             }
         }
+    }
+
+    internal fun aiHandoffCurrent(current: ClinicalBundle, request: String): Boolean {
+        val live = bundle ?: return false
+        return !isFinishing && !isDestroyed &&
+            AiReturnGuard.lockAllowsReturn(appLockEnabled, appUnlocked, leftAt, SystemClock.elapsedRealtime()) &&
+            AiReturnGuard.sameClinicalSnapshot(current, live) && canShareLabResults(live, request)
+    }
+
+    internal fun keepAiSummary(request: String, text: String): Boolean {
+        val current = bundle ?: return false
+        if (!aiHandoffCurrent(current, request) || text.isBlank()) return false
+        aiSummary = request to text
+        return true
     }
 
     private fun canShareLabResults(current: ClinicalBundle, request: String): Boolean =
@@ -395,6 +415,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             }
             selectedCr = value
         }
+        AiHandoffBroker.newMainInstance()
         CrashTrace.install(this)
         ProcessHealth.onLaunch(this)
         vault = SessionVault(this)
@@ -498,9 +519,13 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         super.onStart()
         if (appLockEnabled && appUnlocked && leftAt > 0 &&
             SystemClock.elapsedRealtime() - leftAt >= 120_000) {
+            AiHandoffBroker.cancel(this)
+            // Keep any accepted session-only summary hidden behind the device lock.
             appUnlocked = false
             leftAt = 0L
             handler.post { requestDeviceUnlock() }
+        } else if (appUnlocked) {
+            leftAt = 0L
         }
     }
 
@@ -581,6 +606,8 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     }
 
     private fun requestFetch(afterLogin: Boolean = false) {
+        AiHandoffBroker.cancel(this)
+        aiSummary = null
         loginContinuation.clear()
         val cr = crInput.filter(Char::isDigit)
         if (!cr.matches(Regex("""\d{15}"""))) {
@@ -702,12 +729,16 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     }
 
     private fun openLogin(manageSession: Boolean = false) {
+        AiHandoffBroker.cancel(this)
+        aiSummary = null
         if (manageSession) loginContinuation.clear()
         loginLauncher.launch(Intent(this, LoginActivity::class.java)
             .putExtra(LoginActivity.EXTRA_MANAGE_SESSION, manageSession))
     }
 
     private fun logout() {
+        AiHandoffBroker.cancel(this)
+        aiSummary = null
         loginContinuation.clear()
         cancelTimeout()
         vault.clear()
@@ -758,6 +789,10 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     override fun onSession(state: SessionState) {
         runOnUiThread {
             sessionState = state
+            if (state != SessionState.CONNECTED) {
+                AiHandoffBroker.cancel(this)
+                aiSummary = null
+            }
             if (loadStage == LoadStage.IDLE || loadStage == LoadStage.CHECKING_SESSION) {
                 statusText = when (state) {
                     SessionState.CONNECTED -> "NIMS connected. Session will be reused until the server expires it."
@@ -1469,6 +1504,19 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                         EmptyHome()
                     } else {
                         PatientStrip(current, onToggleTools = { toolsOpen = !toolsOpen })
+                        aiSummary?.takeIf { it.first == activeRequestId }?.let { summary ->
+                            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Unverified AI text · session only", modifier = Modifier.weight(1f),
+                                            fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        TextButton(onClick = { aiSummary = null }) { Text("Dismiss") }
+                                    }
+                                    Text(summary.second, modifier = Modifier.heightIn(max = 160.dp)
+                                        .verticalScroll(rememberScrollState()), fontSize = 12.sp)
+                                }
+                            }
+                        }
                         NativeTabs()
                         if (selectedTab == ResultsTab.OVERVIEW && historyStatus.isNotBlank()) {
                             Text(historyStatus,
@@ -3658,7 +3706,8 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                 title = { Text("Review labs for ChatGPT") },
                 text = {
                     Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
-                        Text("Only numeric results in this view, up to 40 rows. Review before sending to an approved conversation.")
+                        Text("Only numeric results in this view, up to 40 rows. Cultures and narrative results are not included. Review before sending. A one-time reference can return unverified AI text to this app.")
+                        if (appLockEnabled) Text("With device lock enabled, return within 2 minutes or start a new share.", fontSize = 12.sp)
                         OutlinedTextField(
                             value = question,
                             onValueChange = { question = it.take(500) },
@@ -3671,16 +3720,24 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                 confirmButton = {
                     TextButton(onClick = {
                         if (canShareLabResults(current, shareRequest)) {
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                setPackage("com.openai.chatgpt")
-                                putExtra(Intent.EXTRA_TEXT, prompt)
-                            }
-                            runCatching { startActivity(intent) }.onSuccess {
+                            if (chatRows.isEmpty() || !aiHandoffCurrent(current, shareRequest)) {
                                 showChat = false
-                            }.onFailure {
-                                Toast.makeText(this@MainActivity,
-                                    "ChatGPT did not accept the share.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val ref = AiHandoffBroker.begin(this@MainActivity, current,
+                                    shareRequest, activeCr, chatRows)
+                                val payload = AiReturnGuard.withReturnInstruction(prompt, ref)
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    setPackage("com.openai.chatgpt")
+                                    putExtra(Intent.EXTRA_TEXT, payload)
+                                }
+                                runCatching { startActivity(intent) }.onSuccess {
+                                    showChat = false
+                                }.onFailure {
+                                    AiHandoffBroker.cancel(this@MainActivity)
+                                    Toast.makeText(this@MainActivity,
+                                        "ChatGPT did not accept the share.", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         } else showChat = false
                     }) { Text("Open ChatGPT") }
@@ -5322,6 +5379,8 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
     }
 
     override fun onDestroy() {
+        AiHandoffBroker.cancel(this)
+        aiSummary = null
         loginContinuation.clear()
         cancelTimeout()
         handler.removeCallbacksAndMessages(null)

@@ -20,6 +20,17 @@
                 android:resource="@xml/scan_file_paths" />
         </provider>
         <activity
+            android:name=".AiReplyActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".EnquiryReviewActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
