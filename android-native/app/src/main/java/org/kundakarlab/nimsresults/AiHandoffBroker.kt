@@ -12,6 +12,7 @@ internal object AiHandoffBroker {
     private var owner: WeakReference<MainActivity>? = null
     private var snapshot: ClinicalBundle? = null
     private var binding: AiReturnGuard.Binding? = null
+    data class Preview(val review: AiReturnGuard.Review, val patient: PatientInfo)
 
     fun begin(activity: MainActivity, current: ClinicalBundle, request: String, cr: String,
               rows: List<String>): String {
@@ -48,9 +49,11 @@ internal object AiHandoffBroker {
         return activity.takeIf { it.aiHandoffCurrent(current, request) }
     }
 
-    fun preview(text: String): AiReturnGuard.Review? {
+    fun preview(text: String): Preview? {
         if (validOwner() == null) { clear(); return null }
-        return binding?.let { guard.review(text, it) }
+        val patient = snapshot?.patient ?: return null
+        val review = binding?.let { guard.review(text, it) } ?: return null
+        return Preview(review, patient)
     }
 
     fun discard(text: String) {

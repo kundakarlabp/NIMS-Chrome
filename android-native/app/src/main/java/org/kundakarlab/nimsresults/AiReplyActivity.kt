@@ -22,13 +22,15 @@ class AiReplyActivity : Activity() {
             return
         }
         val previewText = buildString {
-            appendLine("Current NIMS CR: ${review.ticket.binding.cr}")
+            appendLine("Current NIMS patient: ${review.patient.name.ifBlank { "Not recorded" }}")
+            appendLine("Age: ${review.patient.age.ifBlank { "Unknown" }} · Sex: ${review.patient.sex.ifBlank { "Unknown" }}")
+            appendLine("CR: ${review.review.ticket.binding.cr}")
             appendLine()
             appendLine("Exact rows sent:")
-            review.ticket.rows.forEach { appendLine(it) }
+            review.review.ticket.rows.forEach { appendLine(it) }
             appendLine()
             appendLine("Unverified AI text:")
-            appendLine(review.text)
+            appendLine(review.review.text)
             appendLine()
             append("Check the patient and content yourself. A matching code does not verify clinical identity.")
         }
@@ -42,7 +44,7 @@ class AiReplyActivity : Activity() {
             .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Keep for this session") { _, _ ->
                 val saved = AiHandoffBroker.accept(incoming)
-                Toast.makeText(this, if (saved) "Kept as unverified session text."
+                Toast.makeText(this, if (saved) "Kept for this session. Open NIMS Results to view."
                     else "NIMS handoff expired or changed. Nothing was saved.", Toast.LENGTH_LONG).show()
                 finish()
             }

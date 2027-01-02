@@ -243,10 +243,12 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         }
     }
 
-    internal fun aiHandoffCurrent(current: ClinicalBundle, request: String): Boolean =
-        !isFinishing && !isDestroyed && appUnlocked &&
-            (!appLockEnabled || leftAt == 0L || SystemClock.elapsedRealtime() - leftAt < 120_000) &&
-            canShareLabResults(current, request)
+    internal fun aiHandoffCurrent(current: ClinicalBundle, request: String): Boolean {
+        val live = bundle ?: return false
+        return !isFinishing && !isDestroyed &&
+            AiReturnGuard.lockAllowsReturn(appLockEnabled, appUnlocked, leftAt, SystemClock.elapsedRealtime()) &&
+            AiReturnGuard.sameClinicalSnapshot(current, live) && canShareLabResults(live, request)
+    }
 
     internal fun keepAiSummary(request: String, text: String): Boolean {
         val current = bundle ?: return false
@@ -395,7 +397,6 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AiHandoffBroker.newMainInstance()
         // External selections only prefill a review dialog. Never read a patient on intent delivery.
         val fromSelection = intent?.action == Intent.ACTION_PROCESS_TEXT
         if (fromSelection) {
@@ -414,6 +415,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             }
             selectedCr = value
         }
+        AiHandoffBroker.newMainInstance()
         CrashTrace.install(this)
         ProcessHealth.onLaunch(this)
         vault = SessionVault(this)
@@ -518,7 +520,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
         if (appLockEnabled && appUnlocked && leftAt > 0 &&
             SystemClock.elapsedRealtime() - leftAt >= 120_000) {
             AiHandoffBroker.cancel(this)
-            aiSummary = null
+            // Keep any accepted session-only summary hidden behind the device lock.
             appUnlocked = false
             leftAt = 0L
             handler.post { requestDeviceUnlock() }
@@ -3705,6 +3707,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                 text = {
                     Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
                         Text("Only numeric results in this view, up to 40 rows. Cultures and narrative results are not included. Review before sending. A one-time reference can return unverified AI text to this app.")
+                        if (appLockEnabled) Text("With device lock enabled, return within 2 minutes or start a new share.", fontSize = 12.sp)
                         OutlinedTextField(
                             value = question,
                             onValueChange = { question = it.take(500) },
@@ -3722,9 +3725,7 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
                             } else {
                                 val ref = AiHandoffBroker.begin(this@MainActivity, current,
                                     shareRequest, activeCr, chatRows)
-                                val payload = prompt + "\n\nFor an optional return to NIMS Results, " +
-                                    "include this exact line once in your answer (it is not a patient ID):" +
-                                    "\nNIMS_REVIEW_REF: $ref"
+                                val payload = AiReturnGuard.withReturnInstruction(prompt, ref)
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     setPackage("com.openai.chatgpt")

@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class AiReturnGuardTest {
@@ -41,6 +43,29 @@ class AiReturnGuardTest {
         assertNull(guard.review("NIMS_REVIEW_REF: $ref", binding))
         assertNull(guard.review(reply + "x".repeat(AiReturnGuard.MAX_REPLY_CHARS), binding))
         assertNull(guard.review("NIMS_REVIEW_REF: " + "b".repeat(32) + "\nText", binding))
+    }
+
+    @Test fun rejectsTheOriginalOutgoingPrompt() {
+        guard.issue("request-A", cr, rows)
+        val outgoing = AiReturnGuard.withReturnInstruction("Interpret these rows", ref)
+        assertNull(guard.review(outgoing, binding))
+        assertNotNull(guard.review(reply, binding))
+    }
+
+    @Test fun inventoryOnlyUpdatesPreserveTheHandoffButNewResultsDoNot() {
+        val lab = LabResult(id = "a", test = "Renal", parameter = "Creatinine",
+            date = "day 1", valueText = "1.2")
+        val original = ClinicalBundle(PatientInfo(name = "Test", crNo = cr), listOf(lab), emptyList())
+        assertTrue(AiReturnGuard.sameClinicalSnapshot(original, original.copy(reports = emptyList())))
+        assertFalse(AiReturnGuard.sameClinicalSnapshot(original, original.copy(results = listOf(lab.copy(valueText = "2.0")))))
+        assertFalse(AiReturnGuard.sameClinicalSnapshot(original, original.copy(patient = PatientInfo(crNo = "000000000000002"))))
+    }
+
+    @Test fun respectsDeviceLockTimeout() {
+        assertTrue(AiReturnGuard.lockAllowsReturn(true, true, 1000L, 120999L))
+        assertFalse(AiReturnGuard.lockAllowsReturn(true, true, 1000L, 121000L))
+        assertFalse(AiReturnGuard.lockAllowsReturn(true, false, 0L, 1000L))
+        assertTrue(AiReturnGuard.lockAllowsReturn(false, true, 1000L, 999999L))
     }
 
     @Test fun digestIncludesRowBoundariesAndOrder() {

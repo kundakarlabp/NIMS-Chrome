@@ -34,7 +34,8 @@ internal class AiReturnGuard(
     fun review(input: String, current: Binding): Review? {
         val ticket = pending ?: return null
         if (now() >= ticket.expiresAt) { clear(); return null }
-        if (ticket.binding != current || input.length > MAX_REPLY_CHARS) return null
+        if (ticket.binding != current || input.length > MAX_REPLY_CHARS ||
+            RETURN_INSTRUCTION in input) return null
         val lines = input.trim().lines()
         val marker = Regex("NIMS_REVIEW_REF: ([a-f0-9]{32})")
         val markers = lines.mapNotNull { marker.matchEntire(it.trim())?.groupValues?.get(1) }
@@ -53,6 +54,24 @@ internal class AiReturnGuard(
     companion object {
         const val LIFETIME_MS = 10 * 60 * 1000L
         const val MAX_REPLY_CHARS = 16_000
+        const val RETURN_INSTRUCTION = "For an optional return to NIMS Results,"
+
+        fun withReturnInstruction(prompt: String, reference: String): String {
+            require(reference.matches(Regex("[a-f0-9]{32}")))
+            return prompt + "\n\n" + RETURN_INSTRUCTION +
+                " include this exact line once in your answer (it is not a patient ID):" +
+                "\nNIMS_REVIEW_REF: $reference"
+        }
+
+        fun lockAllowsReturn(enabled: Boolean, unlocked: Boolean, stoppedAt: Long, now: Long): Boolean =
+            unlocked && (!enabled || stoppedAt == 0L ||
+                (now >= stoppedAt && now - stoppedAt < 120_000L))
+
+        // Inventory may arrive after sharing and replace the bundle wrapper.
+        // A new result batch or different patient must still invalidate it.
+        fun sameClinicalSnapshot(original: ClinicalBundle, current: ClinicalBundle): Boolean =
+            original.patient == current.patient && original.results === current.results
+
         fun binding(requestId: String, cr: String, rows: List<String>): Binding {
             val digest = MessageDigest.getInstance("SHA-256")
             rows.forEach { row ->
