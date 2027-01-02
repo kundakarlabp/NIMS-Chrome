@@ -1,10 +1,14 @@
 package org.kundakarlab.nimsresults
 
+import android.os.Handler
+import android.os.Looper
 import java.lang.ref.WeakReference
 
 /** Main-thread only. No patient data or replies are persisted or sent by this broker. */
 internal object AiHandoffBroker {
     private val guard = AiReturnGuard()
+    private val handler = Handler(Looper.getMainLooper())
+    private var expiry: Runnable? = null
     private var owner: WeakReference<MainActivity>? = null
     private var snapshot: ClinicalBundle? = null
     private var binding: AiReturnGuard.Binding? = null
@@ -17,6 +21,7 @@ internal object AiHandoffBroker {
         owner = WeakReference(activity)
         snapshot = current
         binding = AiReturnGuard.binding(request, cr, rows)
+        expiry = Runnable { clear() }.also { handler.postDelayed(it, AiReturnGuard.LIFETIME_MS) }
         return ref
     }
 
@@ -28,6 +33,8 @@ internal object AiHandoffBroker {
     }
 
     private fun clear() {
+        expiry?.let(handler::removeCallbacks)
+        expiry = null
         guard.clear()
         owner = null
         snapshot = null

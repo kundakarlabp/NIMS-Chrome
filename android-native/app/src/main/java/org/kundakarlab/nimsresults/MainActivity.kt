@@ -522,6 +522,8 @@ class MainActivity : ComponentActivity(), NimsEngine.Listener {
             appUnlocked = false
             leftAt = 0L
             handler.post { requestDeviceUnlock() }
+        } else if (appUnlocked) {
+            leftAt = 0L
         }
     }
 
